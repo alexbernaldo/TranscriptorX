@@ -2,14 +2,39 @@ import Foundation
 import AVFoundation
 import Combine
 
-/// Audio of the open document. Separate from the documents so that the 20 Hz clock only
-/// redraws the player bar and the active segment/word (spec 7.2, 7.5).
+/// Position of the audio, 20 times a second. Only what shows the time or the words observes it.
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published fileprivate(set) var time: TimeInterval = 0
+}
+
+/// The time on screen. It moves when it can be seen: with each second, or a thousandth of the track.
+@MainActor
+final class Playhead: ObservableObject {
+    @Published fileprivate(set) var time: TimeInterval = 0
+
+    fileprivate func move(to newTime: TimeInterval, duration: TimeInterval) {
+        guard newTime != time, Int(newTime) != Int(time) || abs(newTime - time) >= duration / 1000 else { return }
+        time = newTime
+    }
+}
+
+/// Audio of the open document. Separate from the documents, and its clock apart, so that playing only
+/// redraws the time and the active segment/word (spec 7.2, 7.5).
 @MainActor
 final class PlaybackController: ObservableObject {
     static let shared = PlaybackController()
 
     @Published private(set) var isPlaying = false
-    @Published private(set) var currentTime: TimeInterval = 0
+    let clock = PlaybackClock()
+    let playhead = Playhead()
+    private(set) var currentTime: TimeInterval {
+        get { clock.time }
+        set {
+            clock.time = newValue
+            playhead.move(to: newValue, duration: duration)
+        }
+    }
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var rate: Float = 1
     /// nil = no media; otherwise the file the player has loaded.
@@ -70,9 +95,10 @@ final class PlaybackController: ObservableObject {
         mediaURL = nil
         missingMediaPath = nil
         isPlaying = false
+        // First, so the document stops marking what was playing.
+        documentId = nil
         currentTime = 0
         duration = 0
-        documentId = nil
     }
 
     func togglePlayPause() {

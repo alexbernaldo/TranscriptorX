@@ -16,13 +16,13 @@ actor NemotronStreamingEngine {
         var errorDescription: String? {
             switch self {
             case .unsupportedModel(let id):
-                return "Modelo Nemotron no admitido: \(id)"
+                return TXL.f("engine.error.unsupportedModel", "La app no puede usar el modelo %@.", id)
             case .unsupportedPlatform(let reason):
                 return reason
             case .transcriptionFailed(let detail):
-                return "Fallo en la transcripción en tiempo real de Nemotron: \(detail)"
+                return TXL.f("engine.error.failed", "La transcripción ha fallado: %@", detail)
             case .modelNotFound(let id):
-                return "El modelo \(id) no está descargado."
+                return TXL.f("engine.error.notDownloaded", "%@ no está descargado.", ModelCatalog.formattedName(for: id))
             }
         }
     }
@@ -38,7 +38,7 @@ actor NemotronStreamingEngine {
 
     private init() {
         Task { @MainActor in
-            ModelMemoryManager.shared.registerUnloadHandler { [weak self] in
+            ModelMemoryManager.shared.registerUnloadHandler { [weak self] _ in
                 await self?.cleanup()
             }
         }
@@ -49,7 +49,7 @@ actor NemotronStreamingEngine {
     static func checkPlatformSupport() throws {
         guard SystemInfo.isAppleSilicon else {
             throw NemotronError.unsupportedPlatform(
-                "Los modelos Nemotron en tiempo real requieren Apple Silicon (Neural Engine). Los Mac con Intel no son compatibles."
+                TXL.t("engine.error.intel", "Este modelo necesita un Mac con Apple Silicon.")
             )
         }
     }
@@ -174,15 +174,20 @@ actor NemotronStreamingEngine {
 
     /// Prepara una sesión en vivo. Lanza `modelNotFound` si el tramo elegido no está descargado.
     func startLiveSession(modelId: String, language: String, chunkMs: Int) async throws {
-        await ModelMemoryManager.shared.notifyModelInUse(modelId)
-        if modelId == Self.englishId {
-            let m = try await loadEnglish(chunkMs: chunkMs)
-            await m.reset()
-        } else {
-            let m = try await loadMultilingual(language: language, chunkMs: chunkMs)
-            await m.reset()
+        await ModelMemoryManager.shared.beginUse(modelId)
+        do {
+            if modelId == Self.englishId {
+                let m = try await loadEnglish(chunkMs: chunkMs)
+                await m.reset()
+            } else {
+                let m = try await loadMultilingual(language: language, chunkMs: chunkMs)
+                await m.reset()
+            }
+            liveModelId = modelId
+        } catch {
+            await ModelMemoryManager.shared.endUse(modelId)
+            throw error
         }
-        liveModelId = modelId
     }
 
     /// Añade audio de la grabación y devuelve el texto acumulado de la sesión.
@@ -201,71 +206,40 @@ actor NemotronStreamingEngine {
 
     /// Cierra la sesión y devuelve el texto final (el modelo sigue en memoria hasta que lo libere el gestor).
     func endLiveSession() async -> String {
-        defer { liveModelId = nil }
-        if liveModelId == Self.englishId, let m = currentEnglishManager {
+        guard let activeId = liveModelId else { return "" }
+        liveModelId = nil
+        let text: String
+        if activeId == Self.englishId, let m = currentEnglishManager {
             let partial = await m.getPartialTranscript()
-            let text = (try? await m.finish()) ?? partial
+            text = (try? await m.finish()) ?? partial
             await m.reset()
-            return text
-        } else if liveModelId != nil, let m = currentMultilingualManager {
+        } else if let m = currentMultilingualManager {
             let partial = await m.getPartialTranscript()
-            let text = (try? await m.finish()) ?? partial
+            text = (try? await m.finish()) ?? partial
             await m.reset()
-            return text
+        } else {
+            text = ""
         }
-        return ""
+        await ModelMemoryManager.shared.endUse(activeId)
+        return text
     }
 
     // MARK: - Transcripción
 
     func transcribe(
-        file: URL,
+        _ samples: [Float],
         modelId: String,
         settings: TranscriptionSettings,
-        preprocessOptions: AudioPreprocessor.Options = .default,
         chunkMs: Int = 2240,
-        onProgress: @escaping (Double, String) -> Void,
+        onProgress: @escaping (Double) -> Void,
         onSegment: ((TranscriptionService.LiveSegment) -> Void)? = nil,
         onPhase: ((JobPhase) -> Void)? = nil
     ) async throws -> TranscriptionResult {
         try Self.checkPlatformSupport()
-        await ModelMemoryManager.shared.notifyModelInUse(modelId)
-
-        // Preprocesado de audio
-        let preprocessor = AudioPreprocessor.shared
-        preprocessor.resetCancellation()
-
-        var preprocessDetail: [String] = []
-        if preprocessOptions.denoise { preprocessDetail.append("DeepFilter") }
-        if preprocessOptions.isolateVoice { preprocessDetail.append("Demucs") }
-        onPhase?(.preprocessing(detail: preprocessDetail.isEmpty ? nil : preprocessDetail.joined(separator: " + ")))
-
-        let processedFile = try await preprocessor.process(
-            inputFile: file,
-            options: preprocessOptions,
-            onProgress: { p, s in
-                onProgress(p * 0.15, s)
-            }
-        )
-
-        defer {
-            if processedFile != file && processedFile.path != file.path {
-                try? FileManager.default.removeItem(at: processedFile)
-            }
-        }
-
         onPhase?(.loadingModel)
-        onProgress(0.18, "Cargando motor Nemotron Streaming…")
-
-        let isMultilingual = modelId == Self.multilingualId
-        let audioFile = try AVAudioFile(forReading: processedFile)
-        let sampleRate = audioFile.processingFormat.sampleRate
-        let totalFrames = audioFile.length
-        let totalDuration = Double(totalFrames) / sampleRate
-
-        let converter = AudioConverter()
-        let blockSeconds: Double = Double(chunkMs) / 1000.0 * 2.0 // Lote de lectura por trozos
-        let blockFrames = AVAudioFrameCount(sampleRate * blockSeconds)
+        let rate = AudioLoader.speechSampleRate
+        /// Lote de lectura: dos trozos del modelo.
+        let blockCount = 2 * chunkMs * rate / 1000
 
         var finalTranscript = ""
         var rawTimings: [TokenTiming] = []
@@ -278,115 +252,56 @@ actor NemotronStreamingEngine {
         }
 
         onPhase?(.transcribing)
-        onProgress(0.25, "Transcribiendo en vivo…")
 
-        if isMultilingual {
-            let manager = try await loadMultilingual(
-                language: settings.language.isEmpty ? "auto" : settings.language,
-                chunkMs: chunkMs
-            )
-
-            while audioFile.framePosition < audioFile.length {
-                let remaining = AVAudioFrameCount(audioFile.length - audioFile.framePosition)
-                let thisFrames = min(blockFrames, remaining)
-                guard let block = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: thisFrames) else {
-                    break
-                }
-                try audioFile.read(into: block, frameCount: thisFrames)
-                let blockSamples = try converter.resampleBuffer(block)
-                _ = try await manager.process(samples: blockSamples)
-                let chunkText = delta(await manager.getPartialTranscript())
-
-                let currentPos = Double(audioFile.framePosition) / sampleRate
-                let fraction = totalDuration > 0 ? min(0.85, 0.25 + (currentPos / totalDuration) * 0.60) : 0.5
-                onProgress(fraction, "Transcribiendo…")
-
-                if !chunkText.isEmpty {
-                    let seg = TranscriptionService.LiveSegment(
-                        startTime: max(0, currentPos - blockSeconds),
-                        endTime: currentPos,
-                        text: chunkText
-                    )
-                    onSegment?(seg)
-                    Task { @MainActor in
-                        LiveCaptionCenter.shared.emitLiveSegment(chunkText)
-                    }
-                }
+        /// Pasa el audio por lotes y muestra el texto según llega.
+        func feed(process: ([Float]) async throws -> Void, partial: () async -> String) async throws {
+            for start in stride(from: 0, to: samples.count, by: blockCount) {
+                try Task.checkCancellation()
+                let end = min(start + blockCount, samples.count)
+                try await process(Array(samples[start..<end]))
+                onProgress(Double(end) / Double(samples.count))
+                let text = delta(await partial())
+                guard !text.isEmpty else { continue }
+                onSegment?(.init(startTime: Double(start) / Double(rate), endTime: Double(end) / Double(rate), text: text))
+                Task { @MainActor in LiveCaptionCenter.shared.emitLiveSegment(text) }
             }
+        }
 
-            let finishResult = try await manager.finishWithTokenTimings()
-            finalTranscript = finishResult.text
-            rawTimings = finishResult.timings
+        if modelId == Self.multilingualId {
+            let manager = try await loadMultilingual(
+                language: settings.language.isEmpty ? "auto" : settings.language, chunkMs: chunkMs)
+            try await feed(process: { _ = try await manager.process(samples: $0) }, partial: { await manager.getPartialTranscript() })
+            let output = try await manager.finishWithTokenTimings()
+            finalTranscript = output.text
+            rawTimings = output.timings
             await manager.reset()
-
         } else {
             let manager = try await loadEnglish(chunkMs: chunkMs)
-
-            while audioFile.framePosition < audioFile.length {
-                let remaining = AVAudioFrameCount(audioFile.length - audioFile.framePosition)
-                let thisFrames = min(blockFrames, remaining)
-                guard let block = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: thisFrames) else {
-                    break
-                }
-                try audioFile.read(into: block, frameCount: thisFrames)
-                _ = try await manager.process(audioBuffer: block)
-                let chunkText = delta(await manager.getPartialTranscript())
-
-                let currentPos = Double(audioFile.framePosition) / sampleRate
-                let fraction = totalDuration > 0 ? min(0.85, 0.25 + (currentPos / totalDuration) * 0.60) : 0.5
-                onProgress(fraction, "Transcribiendo…")
-
-                if !chunkText.isEmpty {
-                    let seg = TranscriptionService.LiveSegment(
-                        startTime: max(0, currentPos - blockSeconds),
-                        endTime: currentPos,
-                        text: chunkText
-                    )
-                    onSegment?(seg)
-                    Task { @MainActor in
-                        LiveCaptionCenter.shared.emitLiveSegment(chunkText)
-                    }
-                }
-            }
-
-            let finishResult = try await manager.finishWithTokenTimings()
-            finalTranscript = finishResult.text
-            rawTimings = finishResult.timings
+            try await feed(process: { _ = try await manager.process(audioBuffer: try Self.buffer($0)) }, partial: { await manager.getPartialTranscript() })
+            let output = try await manager.finishWithTokenTimings()
+            finalTranscript = output.text
+            rawTimings = output.timings
             await manager.reset()
         }
 
-        onProgress(0.86, "Procesando marcas de tiempo…")
+        let segments = buildSegments(
+            from: finalTranscript, timings: rawTimings, duration: Double(samples.count) / Double(rate), language: settings.language)
 
-        var segments = buildSegments(from: finalTranscript, timings: rawTimings, duration: totalDuration)
+        return TranscriptionResult(segments: segments, showTimestamps: true)
+    }
 
-        // Diarización de hablantes si se ha solicitado
-        var speakerError: String? = nil
-        if settings.enableDiarization {
-            onPhase?(.detectingSpeakers(fraction: nil))
-            onProgress(0.88, "Identificando hablantes…")
-            do {
-                let turns = try await SpeakerDiarizationService.shared.diarize(file: processedFile) { p in
-                    if case .analysing(let frac) = p, let f = frac {
-                        onProgress(0.88 + f * 0.10, "Analizando hablantes…")
-                    }
-                }
-                segments = SpeakerAssignment.assign(segments, turns: turns)
-            } catch {
-                speakerError = error.localizedDescription
-                AppLogger.shared.logError(error, context: "Nemotron diarization failed", category: .transcription)
-            }
-        }
-
-        onProgress(1.0, "Completado")
-
-        var result = TranscriptionResult(segments: segments, showTimestamps: true)
-        result.speakerDetectionError = speakerError
-        return result
+    private static func buffer(_ samples: [Float]) throws -> AVAudioPCMBuffer {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(AudioLoader.speechSampleRate), channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = buffer.floatChannelData?[0] else { throw PreprocessorError.emptyAudioFile }
+        buffer.frameLength = buffer.frameCapacity
+        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
+        return buffer
     }
 
     // MARK: - Construcción de segmentos
 
-    private func buildSegments(from text: String, timings: [TokenTiming], duration: Double) -> [TranscriptionSegment] {
+    private func buildSegments(from text: String, timings: [TokenTiming], duration: Double, language: String = "auto") -> [TranscriptionSegment] {
         let wordTimings = buildWordTimings(from: timings)
 
         guard !wordTimings.isEmpty else {
@@ -402,60 +317,14 @@ actor NemotronStreamingEngine {
             ]
         }
 
-        var segments: [TranscriptionSegment] = []
-        var currentWords: [TranscriptionSegment.WordTimestamp] = []
-        var currentTokens: [String] = []
-
-        let sentenceTerminators: Set<Character> = [".", "?", "!", ";", "。"]
-
-        for w in wordTimings {
-            let wordText = w.word.trimmingCharacters(in: .whitespaces)
-            guard !wordText.isEmpty else { continue }
-
-            if let lastEnd = currentWords.last?.end, (w.startTime - lastEnd) > 1.2, !currentWords.isEmpty {
-                let segText = currentTokens.joined(separator: " ")
-                segments.append(TranscriptionSegment(
-                    startTime: currentWords.first?.start ?? 0,
-                    endTime: currentWords.last?.end ?? w.startTime,
-                    text: segText,
-                    words: currentWords
-                ))
-                currentWords = []
-                currentTokens = []
-            }
-
-            let wordTimestamp = TranscriptionSegment.WordTimestamp(
-                start: w.startTime,
-                end: w.endTime,
-                text: " " + wordText
+        let timedWords = wordTimings.map {
+            WordSentenceGrouping.TimedWord(
+                start: $0.startTime,
+                end: $0.endTime,
+                text: $0.word
             )
-            currentWords.append(wordTimestamp)
-            currentTokens.append(wordText)
-
-            if let lastChar = wordText.last, sentenceTerminators.contains(lastChar), currentWords.count >= 3 {
-                let segText = currentTokens.joined(separator: " ")
-                segments.append(TranscriptionSegment(
-                    startTime: currentWords.first?.start ?? 0,
-                    endTime: currentWords.last?.end ?? w.endTime,
-                    text: segText,
-                    words: currentWords
-                ))
-                currentWords = []
-                currentTokens = []
-            }
         }
-
-        if !currentWords.isEmpty {
-            let segText = currentTokens.joined(separator: " ")
-            segments.append(TranscriptionSegment(
-                startTime: currentWords.first?.start ?? 0,
-                endTime: currentWords.last?.end ?? duration,
-                text: segText,
-                words: currentWords
-            ))
-        }
-
-        return segments
+        return WordSentenceGrouping.segments(from: timedWords, language: language)
     }
 
     // MARK: - Liberación de recursos

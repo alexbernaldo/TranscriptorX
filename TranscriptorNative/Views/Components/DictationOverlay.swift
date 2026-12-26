@@ -7,9 +7,7 @@ import SwiftUI
 /// and the pill widens. Permission problems keep the wider pill with their action.
 struct DictationOverlay: View {
     @ObservedObject private var dictation = DictationManager.shared
-    @ObservedObject private var recorder = SystemAudioRecorder.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var appeared = false
 
     /// Pill widths (Handy: 172 resting, 216 working); messages size to their text.
@@ -26,11 +24,7 @@ struct DictationOverlay: View {
         row
             .frame(height: Self.height)
             .frame(width: width)
-            .background(
-                Capsule().fill(Color(nsColor: reduceTransparency ? TX.Palette.surface : TX.Palette.hud.withAlphaComponent(0.96)))
-            )
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-            .clipShape(Capsule())
+            .txFloatingSurface(in: Capsule())
             .animation(morph, value: width)
             .scaleEffect(appeared || reduceMotion ? 1 : 0.92, anchor: DictationPreferences.overlay == .top ? .top : .bottom)
             .opacity(appeared ? 1 : 0)
@@ -45,7 +39,7 @@ struct DictationOverlay: View {
         switch dictation.phase {
         case .idle, .arming, .listening: return Self.restWidth
         case .transcribing, .pasted, .cancelled: return Self.workWidth
-        case .noAccessibility, .noMicrophone, .unavailable: return nil
+        case .noAccessibility, .noMicrophone, .unavailable, .suggestion: return nil
         }
     }
 
@@ -55,7 +49,7 @@ struct DictationOverlay: View {
         switch dictation.phase {
         case .idle, .arming, .listening:
             threeZones(left: { PulseDot(live: dictation.phase == .listening) },
-                       centre: { VoiceBars(level: recorder.audioLevel, live: dictation.phase == .listening) },
+                       centre: { VoiceBars(live: dictation.phase == .listening) },
                        right: { CancelButton() })
         case .transcribing:
             let modelId = DictationPreferences.transcriptionSettings().selectedModelId
@@ -65,12 +59,12 @@ struct DictationOverlay: View {
                 centre: {
                     VStack(spacing: 1) {
                         Text(TXL.t("dictation.transcribing", "Transcribiendo…"))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color(nsColor: NSColor(txHex: 0xA9A5B5)))
+                            .font(TX.Typography.secondaryMedium)
+                            .foregroundStyle(TX.Colors.textSecondary)
                             .lineLimit(1)
                         Text(modelName)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color(nsColor: NSColor(txHex: 0x8E8A9E)))
+                            .font(TX.Typography.secondary)
+                            .foregroundStyle(TX.Colors.textTertiary)
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 4)
@@ -78,14 +72,39 @@ struct DictationOverlay: View {
                 right: { CancelButton() }
             )
         case .pasted:
-            threeZones(left: { symbol("checkmark", NSColor(txHex: 0x3FCF8E)) }, centre: { label(dictation.statusText) },
+            threeZones(left: { symbol("checkmark", TX.Colors.success) }, centre: { label(dictation.statusText) },
                        right: { Color.clear.frame(width: 22) })
         case .cancelled:
-            threeZones(left: { symbol("xmark", NSColor(txHex: 0xA9A5B5)) }, centre: { label(TXL.t("dictation.cancelled", "Cancelado")) },
+            threeZones(left: { symbol("xmark", TX.Colors.textSecondary) }, centre: { label(TXL.t("dictation.cancelled", "Cancelado")) },
                        right: { Color.clear.frame(width: 22) })
         case .noAccessibility, .noMicrophone, .unavailable:
             message
+        case .suggestion(let terms):
+            suggestion(terms)
         }
+    }
+
+    // MARK: Words that the user has fixed
+
+    private func suggestion(_ terms: [String]) -> some View {
+        HStack(spacing: 12) {
+            Text(VocabularySuggestions.question(terms))
+                .font(TX.Typography.secondaryMedium)
+                .foregroundStyle(TX.Colors.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button(TXL.t("vocabulary.save", "Guardar")) { dictation.answer(terms, saves: true) }
+                .buttonStyle(.plain)
+                .font(TX.Typography.secondaryMedium)
+                .foregroundStyle(TX.Colors.accentText)
+                .fixedSize()
+            Button(TXL.t("common.no", "No")) { dictation.answer(terms, saves: false) }
+                .buttonStyle(.plain)
+                .font(TX.Typography.secondaryMedium)
+                .foregroundStyle(TX.Colors.textSecondary)
+                .fixedSize()
+        }
+        .padding(.horizontal, 16)
     }
 
     /// Equal side columns keep the centre item centred, as Handy's grid does.
@@ -101,17 +120,17 @@ struct DictationOverlay: View {
 
     private func label(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color(nsColor: NSColor(txHex: 0xA9A5B5)))
+            .font(TX.Typography.secondaryMedium)
+            .foregroundStyle(TX.Colors.textSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
             .padding(.horizontal, 8)
     }
 
-    private func symbol(_ name: String, _ color: NSColor) -> some View {
+    private func symbol(_ name: String, _ color: Color) -> some View {
         Image(systemName: name)
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Color(nsColor: color))
+            .font(TX.Typography.meta)
+            .foregroundStyle(color)
     }
 
     // MARK: Messages (permissions, errors)
@@ -119,18 +138,18 @@ struct DictationOverlay: View {
     private var message: some View {
         HStack(spacing: 10) {
             switch dictation.phase {
-            case .noAccessibility: symbol("exclamationmark.triangle.fill", NSColor(txHex: 0xF2B441))
-            default: symbol("xmark.octagon.fill", NSColor(txHex: 0xFF5D6C))
+            case .noAccessibility: symbol("exclamationmark.triangle.fill", TX.Colors.warning)
+            default: symbol("xmark.octagon.fill", TX.Colors.error)
             }
             Text(messageText)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color(nsColor: TX.Palette.paper))
+                .font(TX.Typography.secondaryMedium)
+                .foregroundStyle(TX.Colors.textPrimary)
                 .lineLimit(1)
             if needsAction {
                 Button(TXL.t("dictation.configure", "Configurar")) { configure() }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: TX.Palette.purple400))
+                    .font(TX.Typography.secondaryMedium)
+                    .foregroundStyle(TX.Colors.textPrimary)
             }
         }
         .padding(.horizontal, 16)
@@ -163,29 +182,21 @@ struct DictationOverlay: View {
 
 // MARK: - Pieces
 
-/// Purple dot with a ring that grows and fades every 1.9 s once audio flows; a quiet grey
+/// Electric-orange dot with a ring that grows and fades every 1.9 s once audio flows; a quiet grey
 /// dot while the microphone is opening.
 private struct PulseDot: View {
     let live: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: !live || reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.9) / 1.9
+        ZStack {
             // Handy: box-shadow 0 → 7 px over the first 70 % of the cycle, fading out.
-            let progress = min(t / 0.7, 1)
-            ZStack {
-                if live && !reduceMotion {
-                    Circle()
-                        .fill(TX.Colors.purpleX.opacity(0.32 * (1 - progress)))
-                        .frame(width: 7 + 14 * progress, height: 7 + 14 * progress)
-                }
-                Circle()
-                    .fill(live ? TX.Colors.purpleX : Color(nsColor: NSColor(txHex: 0xA9A5B5)).opacity(0.45))
-                    .frame(width: 7, height: 7)
-            }
-            .frame(width: 22, height: 22)
+            if live && !reduceMotion { EndlessAnimation(kind: .ring, color: TX.Colors.accentFill).frame(width: 21, height: 21) }
+            Circle()
+                .fill(live ? TX.Colors.accentFill : TX.Colors.textSecondary.opacity(0.45))
+                .frame(width: 7, height: 7)
         }
+        .frame(width: 22, height: 22)
         .animation(.easeOut(duration: 0.18), value: live)
     }
 }
@@ -194,7 +205,6 @@ private struct PulseDot: View {
 /// (0.7 previous + 0.3 new) and spread over a centre-weighted profile so the bars move
 /// as one voice. While the microphone opens, a muted pulse travels across them.
 private struct VoiceBars: View {
-    let level: Float
     let live: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var smoothed: [Double] = Array(repeating: 0, count: 9)
@@ -202,24 +212,23 @@ private struct VoiceBars: View {
     private static let profile: [Double] = [0.42, 0.62, 0.8, 0.94, 1, 0.94, 0.8, 0.62, 0.42]
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
+        // Once there is voice, the level moves them: the clock is only for the wait.
+        TimelineView(.animation(paused: live || reduceMotion)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3) {
                 ForEach(0..<9, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(live ? TX.Colors.purpleX : Color(nsColor: NSColor(txHex: 0xA9A5B5)).opacity(0.5))
+                    Capsule()
+                        .fill(live ? TX.Colors.accentFill : TX.Colors.textSecondary.opacity(0.5))
                         .frame(width: 4, height: live ? height(for: smoothed[i]) : armingHeight(i, time))
                 }
             }
             .frame(height: 18)
             .padding(.trailing, 8)
         }
-        .txOnChange(of: level) { newValue in
+        .onReceive(SystemAudioRecorder.shared.meter.level) { newValue in
             let target = Double(newValue)
             for i in smoothed.indices {
-                // A little per-bar variation keeps the bars from moving as a block.
-                let wobble = 0.85 + 0.15 * sin(Double(i) * 1.7 + Date().timeIntervalSinceReferenceDate * 9)
-                smoothed[i] = smoothed[i] * 0.7 + target * Self.profile[i] * wobble * 0.3
+                smoothed[i] = smoothed[i] * 0.7 + target * Self.profile[i] * 0.3
             }
         }
         .animation(.linear(duration: 0.08), value: smoothed)
@@ -238,34 +247,33 @@ private struct VoiceBars: View {
     }
 }
 
-/// Ring with a purple head turning every 0.7 s.
+/// Ring with an electric-orange head turning every 0.7 s.
 private struct Spinner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
-            let angle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.7) / 0.7 * 360
-            ZStack {
-                Circle().stroke(Color.white.opacity(0.08), lineWidth: 2)
-                Circle().trim(from: 0, to: 0.25)
-                    .stroke(TX.Colors.purpleX, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(angle))
+        ZStack {
+            Circle().stroke(TX.Colors.border, lineWidth: 2)
+            if reduceMotion {
+                Circle().trim(from: 0, to: 0.25).stroke(TX.Colors.accentFill, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            } else {
+                EndlessAnimation(kind: .spinner, color: TX.Colors.accentFill)
             }
-            .frame(width: 13, height: 13)
         }
+        .frame(width: 13, height: 13)
     }
 }
 
-/// 22 pt circle ✕: hairline fill, purple tint and 1.05 on hover, 0.95 when pressed.
+/// 22 pt circle ✕: hairline fill, orange tint and 1.05 on hover, 0.95 when pressed.
 private struct CancelButton: View {
     @State private var hovering = false
 
     var body: some View {
         Button { DictationManager.shared.cancel() } label: {
             Image(systemName: "xmark")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(hovering ? Color(nsColor: TX.Palette.paper) : Color(nsColor: NSColor(txHex: 0xA9A5B5)))
+                .font(TX.Typography.meta)
+                .foregroundStyle(hovering ? TX.Colors.textPrimary : TX.Colors.textSecondary)
                 .frame(width: 22, height: 22)
-                .background(Circle().fill(hovering ? TX.Colors.purpleX.opacity(0.22) : Color.white.opacity(0.08)))
+                .background(Circle().fill(hovering ? TX.Colors.bgControlHover : TX.Colors.bgControl))
                 .contentShape(Circle())
         }
         .buttonStyle(CancelPressStyle(hovering: hovering))

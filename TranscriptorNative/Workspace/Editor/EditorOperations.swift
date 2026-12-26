@@ -22,8 +22,9 @@ enum EditorOperations {
     }
 
     static func wordsMatch(_ words: [TranscriptionSegment.WordTimestamp], text: String) -> Bool {
-        let a = words.map { $0.text.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        return a == normalizedWords(text)
+        let wordsText = words.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined()
+        let rawText = text.components(separatedBy: .whitespacesAndNewlines).joined()
+        return wordsText == rawText
     }
 
     // MARK: Split (spec 7.10)
@@ -51,7 +52,18 @@ enum EditorOperations {
 
         if let words = segment.words, wordsMatch(words, text: text), !words.isEmpty {
             // First word after the cursor gives the exact time.
-            let leftCount = normalizedWords(leftText).count
+            let targetNonWhitespaceCount = leftText.filter { !$0.isWhitespace && !$0.isNewline }.count
+            var accumulated = 0
+            var leftCount = 0
+            for word in words {
+                let wordLength = word.text.trimmingCharacters(in: .whitespacesAndNewlines).count
+                if accumulated + wordLength <= targetNonWhitespaceCount {
+                    accumulated += wordLength
+                    leftCount += 1
+                } else {
+                    break
+                }
+            }
             if leftCount > 0, leftCount < words.count {
                 splitTime = words[leftCount].start
                 leftWords = Array(words[..<leftCount])
@@ -70,11 +82,18 @@ enum EditorOperations {
         var left = segment.withText(leftText)
         left.endTime = splitTime
         left.words = leftWords
+        left.translations = nil
         let right = TranscriptionSegment(
             startTime: splitTime, endTime: segment.endTime, text: rightText,
-            speaker: segment.speaker, isFavorite: segment.isFavorite, words: rightWords
+            speaker: segment.speaker, isFavorite: segment.isFavorite, words: rightWords,
+            translations: nil
         )
         return SplitResult(left: left, right: right, estimated: estimated)
+    }
+
+    /// Alias for `split(_:atCharacterOffset:)`.
+    static func splitSegment(_ segment: TranscriptionSegment, atCharacterOffset offset: Int) -> SplitResult? {
+        split(segment, atCharacterOffset: offset)
     }
 
     /// NSTextView cursor locations are UTF-16 offsets; `split` works in characters.
@@ -93,6 +112,7 @@ enum EditorOperations {
 
     /// Indices must be consecutive among the visible segments.
     static func areConsecutive(_ ids: Set<UUID>, in visible: [TranscriptionSegment]) -> Bool {
+        guard ids.count >= 2 else { return false }
         let positions = visible.indices.filter { ids.contains(visible[$0].id) }
         guard positions.count >= 2 else { return false }
         return positions.last! - positions.first! == positions.count - 1
@@ -111,7 +131,29 @@ enum EditorOperations {
         merged.isFavorite = segments.contains { $0.isFavorite }
         let allWords = segments.compactMap(\.words)
         merged.words = allWords.count == segments.count ? allWords.flatMap { $0 } : nil
+
+        // Translations: retain only languages present in ALL merged segments, joined by space
+        var commonLanguages: Set<String> = first.translations.map { Set($0.keys) } ?? []
+        for seg in segments.dropFirst() {
+            let segLangs = seg.translations.map { Set($0.keys) } ?? []
+            commonLanguages.formIntersection(segLangs)
+        }
+        if !commonLanguages.isEmpty {
+            var mergedTranslations: [String: String] = [:]
+            for lang in commonLanguages {
+                mergedTranslations[lang] = segments.compactMap { $0.translations?[lang] }.joined(separator: " ")
+            }
+            merged.translations = mergedTranslations
+        } else {
+            merged.translations = nil
+        }
+
         return merged
+    }
+
+    /// Alias for `merge(_:)`.
+    static func mergeSegments(_ segments: [TranscriptionSegment]) -> TranscriptionSegment? {
+        merge(segments)
     }
 
     // MARK: Times (spec 7.11)
@@ -217,7 +259,8 @@ enum EditorOperations {
             if segments[mid].startTime <= time { found = mid; lo = mid + 1 } else { hi = mid - 1 }
         }
         guard found >= 0 else { return nil }
-        return time <= segments[found].endTime + 0.25 ? found : nil
+        // In a meeting someone can say something short while another person goes on speaking.
+        return (max(0, found - 8)...found).last { time <= segments[$0].endTime + 0.25 }
     }
 
     static func wordIndex(at time: TimeInterval, in words: [TranscriptionSegment.WordTimestamp]) -> Int? {

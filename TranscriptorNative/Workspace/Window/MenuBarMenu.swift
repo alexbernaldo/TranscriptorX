@@ -1,14 +1,60 @@
+import Combine
 import SwiftUI
+
+/// Tells the menu bar when to look again. A job or a download changes many times a second, and each time SwiftUI makes the
+/// whole menu, although it is closed, and draws the icon on every screen.
+@MainActor
+final class MenuBarState: ObservableObject {
+    /// The menu reads everything again when this changes.
+    final class Content: ObservableObject {
+        let objectWillChange = ObservableObjectPublisher()
+    }
+
+    static let shared = MenuBarState()
+    private static let interval: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(500)
+    @Published private(set) var icon = CruceRenderer.MenuBarState.idle
+    @Published private(set) var isRecording = false
+    let content = Content()
+    private var observations = Set<AnyCancellable>()
+
+    private init() {
+        let changes: [AnyPublisher<Void, Never>] = [
+            JobManager.shared.objectWillChange.eraseToAnyPublisher(), RecordingController.shared.objectWillChange.eraseToAnyPublisher(),
+            MeetingWatcherService.shared.objectWillChange.eraseToAnyPublisher(), UpdaterModel.shared.objectWillChange.eraseToAnyPublisher(),
+            LibraryStore.shared.objectWillChange.eraseToAnyPublisher(), DictationManager.shared.objectWillChange.eraseToAnyPublisher(),
+            DictationHistoryStore.shared.objectWillChange.eraseToAnyPublisher(),
+            TaskModelPreferences.shared.objectWillChange.eraseToAnyPublisher(),
+            ModelStorageService.shared.objectWillChange.eraseToAnyPublisher()
+        ]
+        // They tell before they change: the queue runs this after.
+        Publishers.MergeMany(changes)
+            .throttle(for: Self.interval, scheduler: DispatchQueue.main, latest: true)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.update() }
+            .store(in: &observations)
+        update()
+    }
+
+    private func update() {
+        let isRecording = RecordingController.shared.isRecording
+        var icon: CruceRenderer.MenuBarState = JobManager.shared.activeCount > 0 ? .queueActive : .idle
+        if case .detected = MeetingWatcherService.shared.meetingState, !isRecording { icon = .meeting }
+        if isRecording != self.isRecording { self.isRecording = isRecording }
+        if icon != self.icon { self.icon = icon }
+        content.objectWillChange.send()
+    }
+}
 
 /// Menú de barra (spec 6.25): native menu so it inherits keyboard and VoiceOver.
 struct MenuBarMenu: View {
-    @ObservedObject private var jobs = JobManager.shared
-    @ObservedObject private var recording = RecordingController.shared
-    @ObservedObject private var recorder = SystemAudioRecorder.shared
-    @ObservedObject private var meeting = MeetingWatcherService.shared
-    @ObservedObject private var updater = UpdaterModel.shared
-    @ObservedObject private var library = LibraryStore.shared
-    @ObservedObject private var dictation = DictationManager.shared
+    @ObservedObject private var content = MenuBarState.shared.content
+    private var jobs: JobManager { .shared }
+    private var recording: RecordingController { .shared }
+    private var meeting: MeetingWatcherService { .shared }
+    private var updater: UpdaterModel { .shared }
+    private var library: LibraryStore { .shared }
+    private var dictation: DictationManager { .shared }
+    private var historyStore: DictationHistoryStore { .shared }
 
     var body: some View {
         if updater.availableVersion != nil {
@@ -28,7 +74,9 @@ struct MenuBarMenu: View {
             Divider()
         }
         if recording.isRecording {
-            Button(TXL.f("menubar.stopRecording", "Detener grabación · %@", TXFormat.clock(recorder.recordingDuration))) { recording.stop() }
+            Button { recording.stop() } label: {
+                RecordingTime { Text(TXL.f("menubar.stopRecording", "Detener grabación · %@", TXFormat.clock($0))) }
+            }
         } else {
             Button(TXL.t("record.button", "Grabar")) {
                 if recording.isConfigured { recording.start() } else {
@@ -44,7 +92,16 @@ struct MenuBarMenu: View {
             } else {
                 Button(TXL.f("menubar.dictation.start", "Dictar (%@)", dictation.shortcut.displayName)) { dictation.toggleDictation() }
             }
-            if dictation.lastText != nil {
+            if DictationPreferences.retention != .ephemeral && !historyStore.entries.isEmpty {
+                Menu(TXL.t("menubar.dictation.recent", "Dictados recientes")) {
+                    ForEach(historyStore.entries.prefix(5)) { entry in
+                        Button(entry.previewTitle) {
+                            DictationInserter.copy(entry.text)
+                            WorkspaceState.shared.showToast(ToastItem(icon: .success, text: TXL.t("common.copied", "Copiado")))
+                        }
+                    }
+                }
+            } else if dictation.lastText != nil {
                 Button(TXL.t("menubar.dictation.copyLast", "Copiar último dictado")) { dictation.copyLastDictation() }
             }
         }
@@ -100,21 +157,16 @@ struct MenuBarMenu: View {
 
 /// Menu bar symbol: template, recording time, dashed «queue active», orange dot for a meeting (spec 2.4).
 struct MenuBarLabel: View {
-    @ObservedObject private var jobs = JobManager.shared
-    @ObservedObject private var recording = RecordingController.shared
-    @ObservedObject private var recorder = SystemAudioRecorder.shared
-    @ObservedObject private var meeting = MeetingWatcherService.shared
+    @ObservedObject private var state = MenuBarState.shared
 
     var body: some View {
-        let meetingDetected: Bool = { if case .detected = meeting.meetingState { return !recording.isRecording }; return false }()
-        let state: CruceRenderer.MenuBarState = meetingDetected ? .meeting : (jobs.activeCount > 0 ? .queueActive : .idle)
         HStack(spacing: 4) {
-            Image(nsImage: CruceRenderer.menuBarImage(state: state))
-            if recording.isRecording {
-                Text(TXFormat.clock(recorder.recordingDuration)).monospacedDigit()
+            Image(nsImage: CruceRenderer.menuBarImage(state: state.icon))
+            if state.isRecording {
+                RecordingTime { Text(TXFormat.clock($0)).monospacedDigit() }
             }
         }
-        .accessibilityLabel(recording.isRecording ? TXL.t("menubar.a11y.recording", "Transcriptor X, grabando") : "Transcriptor X")
+        .accessibilityLabel(state.isRecording ? TXL.t("menubar.a11y.recording", "Transcriptor X, grabando") : "Transcriptor X")
     }
 }
 
@@ -122,7 +174,7 @@ struct MenuBarLabel: View {
 @MainActor
 enum MeetingActions {
     static func recordNow() {
-        SystemAudioRecorder.shared.selectedSource = .system
+        SystemAudioRecorder.shared.selectedSource = .meeting
         WorkspaceState.shared.dismissBanner(key: "meeting")
         RecordingController.shared.start()
     }

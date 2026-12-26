@@ -14,9 +14,18 @@ enum ModelEngineSettings {
         return supported.contains(chunk) ? chunk : (supported.last ?? 2240)
     }
 
-    /// ID que usa «Rápido» en Automático: v3 (por defecto) o Ultra.
+    /// ID que usa «Rápido» en Automático.
     static var fastModelId: String {
-        UserDefaults.standard.string(forKey: keyFastVersion) == "parakeet-ultra" ? "parakeet-ultra" : ModelResolver.fast
+        if SimpleModels.isOn { return ModelResolver.fastPlus }
+        return fastModelId(
+            saved: UserDefaults.standard.string(forKey: keyFastVersion),
+            ultraInstalled: ModelStorageService.shared.isDownloaded(ModelResolver.fastPlus))
+    }
+
+    /// La versión elegida; sin elección, Ultra si está descargado (2,7 % de errores en español frente a 3,8 % de v3).
+    static func fastModelId(saved: String?, ultraInstalled: Bool) -> String {
+        if let saved { return saved == ModelResolver.fastPlus ? ModelResolver.fastPlus : ModelResolver.fast }
+        return ultraInstalled ? ModelResolver.fastPlus : ModelResolver.fast
     }
 }
 
@@ -32,23 +41,28 @@ struct PreparedModel: Equatable {
 enum ModelSelection {
     static let autoToken = "auto"
 
-    static func context(language: String?, translate: Bool) -> ModelResolverContext {
+    static func context(language: String?, translate: Bool, detectedLanguage: String? = nil) -> ModelResolverContext {
+        // Whisper is the one that translates; from another language there is nothing to translate with.
+        let known = language.flatMap(SpokenLanguages.base) ?? detectedLanguage.flatMap(SpokenLanguages.base)
+        let translates = translate && known.map(SpokenLanguages.whisper.contains) ?? true
         var ctx = ModelResolverContext(
             installed: ModelStorageService.shared.installedModelIds(),
             osMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
             showExperimental: UserDefaults.standard.bool(forKey: TaskModelPreferences.keyShowExperimental),
             language: language,
-            translateToEnglish: translate)
+            translateToEnglish: translates,
+            detectedLanguage: detectedLanguage)
         ctx.fastModelId = ModelEngineSettings.fastModelId
+        ctx.isSimple = SimpleModels.isOn
         return ctx
     }
 
     /// Cambia «auto» (o un modelo que no sirve para el idioma) por un ID concreto.
     /// Un modelo elegido a mano y sin descargar se respeta: el trabajo espera a que se descargue.
     static func prepare(_ settings: TranscriptionSettings, task: ModelTask,
-                        filesAssignment: ModelAssignment = .automatic) -> PreparedModel {
+                        filesAssignment: ModelAssignment = .automatic, detectedLanguage: String? = nil) -> PreparedModel {
         let assignment = ModelAssignment(storage: settings.selectedModelId)
-        let ctx = context(language: settings.language, translate: settings.translate)
+        let ctx = context(language: settings.language, translate: settings.translate, detectedLanguage: detectedLanguage)
         let resolution = ModelResolver.resolve(task: task, assignment: assignment,
                                                filesAssignment: filesAssignment, in: ctx)
         var out = settings
@@ -95,6 +109,8 @@ final class TaskModelPreferences: ObservableObject {
     static let keyShowTechnical = "showTechnicalModelNames"
     static let keyShowExperimental = "showExperimentalModels"
     static let keyRenameNoticePending = "models.renameNotice.pending"
+    /// Model of «Archivos» of the mode that is not in use.
+    private static let keyOtherModeFiles = "models.otherMode.files"
     /// Clave del dictado en versiones anteriores para «usar el modelo de archivos».
     /// «Como en Ajustes › Idioma» guardaba `DictationPreferences.useDefault` («default»).
     static let legacyDictationDefaults: Set<String> = ["default", "useDefault"]
@@ -112,8 +128,30 @@ final class TaskModelPreferences: ObservableObject {
         didSet { defaults.set(liveCaptionsAssignment.storage, forKey: Self.keyLiveCaptions) }
     }
     @Published var dictationAssignment: ModelAssignment {
-        didSet { defaults.set(dictationAssignment.storage, forKey: Self.keyDictation) }
+        didSet {
+            defaults.set(dictationAssignment.storage, forKey: Self.keyDictation)
+            DictationReadiness.shared.refresh()
+        }
     }
+    /// Each mode remembers its own model.
+    @Published var isSimple: Bool {
+        didSet {
+            guard isSimple != oldValue else { return }
+            defaults.set(isSimple, forKey: SimpleModels.key)
+            let remembered = ModelAssignment(storage: defaults.string(forKey: Self.keyOtherModeFiles))
+            defaults.set(filesAssignment.storage, forKey: Self.keyOtherModeFiles)
+            filesAssignment = isSimple ? Self.simple(remembered) ?? Self.simple(filesAssignment) ?? .model(SimpleModels.ids[0]) : remembered
+            ModelStorageService.shared.notifyChanged()
+            DictationReadiness.shared.refresh()
+        }
+    }
+
+    /// The same, when it is one of the three.
+    private static func simple(_ assignment: ModelAssignment) -> ModelAssignment? {
+        guard case .model(let id) = assignment, SimpleModels.ids.contains(id) else { return nil }
+        return assignment
+    }
+
     @Published var showTechnicalNames: Bool {
         didSet { defaults.set(showTechnicalNames, forKey: Self.keyShowTechnical) }
     }
@@ -124,7 +162,10 @@ final class TaskModelPreferences: ObservableObject {
         didSet { defaults.set(nemotronChunkMs, forKey: ModelEngineSettings.keyNemotronChunk); ModelStorageService.shared.notifyChanged() }
     }
     @Published var fastModelId: String {
-        didSet { defaults.set(fastModelId, forKey: ModelEngineSettings.keyFastVersion) }
+        didSet {
+            defaults.set(fastModelId, forKey: ModelEngineSettings.keyFastVersion)
+            DictationReadiness.shared.refresh()
+        }
     }
     @Published private(set) var renameNoticePending: Bool
 
@@ -136,6 +177,7 @@ final class TaskModelPreferences: ObservableObject {
         recordingAssignment = ModelAssignment(storage: defaults.string(forKey: Self.keyRecording))
         liveCaptionsAssignment = ModelAssignment(storage: defaults.string(forKey: Self.keyLiveCaptions))
         dictationAssignment = ModelAssignment(storage: Self.dictationStorage(defaults.string(forKey: Self.keyDictation)))
+        isSimple = SimpleModels.isOn
         showTechnicalNames = defaults.bool(forKey: Self.keyShowTechnical)
         showExperimental = defaults.bool(forKey: Self.keyShowExperimental)
         nemotronChunkMs = ModelEngineSettings.nemotronChunkMs(for: NemotronStreamingEngine.multilingualId)
@@ -161,6 +203,7 @@ final class TaskModelPreferences: ObservableObject {
     }
 
     func assignment(for task: ModelTask) -> ModelAssignment {
+        if isSimple { return task == .files || task == .recording ? filesAssignment : .automatic }
         switch task {
         case .files: return filesAssignment
         case .recording: return recordingAssignment
@@ -178,16 +221,25 @@ final class TaskModelPreferences: ObservableObject {
         }
     }
 
+    /// Entorno de una tarea con el idioma por defecto (o el indicado).
+    func context(for task: ModelTask, language: String? = nil, translate: Bool? = nil) -> ModelResolverContext {
+        let settings = DefaultsModel.shared.settings
+        let defaultLanguage = task == .dictation ? DictationPreferences.transcriptionSettings().language : settings.language
+        return ModelSelection.context(
+            language: language ?? defaultLanguage, translate: translate ?? (task == .files ? settings.translate : false))
+    }
+
     /// Resuelve el modelo efectivo de una tarea con el idioma por defecto (o el indicado).
     func resolve(task: ModelTask, currentLanguage: String? = nil, translate: Bool? = nil) -> ModelResolution {
-        let s = DefaultsModel.shared.settings
-        var language = currentLanguage ?? s.language
-        if task == .dictation, currentLanguage == nil {
-            language = DictationPreferences.transcriptionSettings().language
-        }
-        let ctx = ModelSelection.context(language: language, translate: translate ?? (task == .files ? s.translate : false))
-        return ModelResolver.resolve(task: task, assignment: assignment(for: task),
-                                     filesAssignment: filesAssignment, in: ctx)
+        ModelResolver.resolve(task: task, assignment: assignment(for: task), filesAssignment: filesAssignment,
+                              in: context(for: task, language: currentLanguage, translate: translate))
+    }
+
+    /// Lo que «Automático» usa ahora mismo, o lo que descargaría. Todos los textos salen de aquí.
+    func automaticModel(for task: ModelTask, language: String? = nil, translate: Bool? = nil) -> ModelDescriptor? {
+        let resolution = ModelResolver.resolve(task: task, assignment: .automatic, filesAssignment: filesAssignment,
+                                               in: context(for: task, language: language, translate: translate))
+        return resolution.model ?? resolution.needsDownload
     }
 
     // MARK: - Aviso único de nombres nuevos

@@ -20,16 +20,14 @@ struct RecordPopover: View {
             VStack(alignment: .leading, spacing: 10) {
                 sourceRow(.microphone)
                 sourceRow(.system)
-                Text(TXL.t("record.popover.oneSource", "Se graba una fuente cada vez."))
-                    .font(.system(size: 11))
-                    .foregroundStyle(TX.Colors.textSecondary)
+                sourceRow(.meeting)
             }
 
             TXSeparator()
 
             HStack(spacing: 8) {
                 Text(TXL.t("record.popover.transcribeWith", "Transcribir con"))
-                    .font(.system(size: 13))
+                    .font(TX.Typography.ui)
                     .foregroundStyle(TX.Colors.textSecondary)
                 Picker("", selection: $recording.presetId) {
                     Text(TXL.t("preset.defaults", "Valores por defecto")).tag("")
@@ -45,31 +43,36 @@ struct RecordPopover: View {
                 .accessibilityLabel(TXL.t("record.popover.preset", "Preset de la transcripción"))
             }
             Text(summary)
-                .font(.system(size: 11, weight: .medium))
+                .font(TX.Typography.meta)
                 .foregroundStyle(TX.Colors.textSecondary)
                 .lineLimit(1)
 
             let s = QuickSettingsModel.settings(forPreset: recording.presetId)
-            let langCode = String(s.language.prefix(2)).lowercased()
-            let captionsAvailable = s.language == "auto" || ModelCatalog.languagesNemotronMultilingual.contains(langCode)
+            let captionsAvailable = SpokenLanguages.base(s.language).map(ModelCatalog.languagesNemotronMultilingual.contains) ?? true
 
             Toggle(TXL.t("record.popover.captions", "Subtítulos en pantalla"), isOn: $captionsEnabled)
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .font(.system(size: 13))
+                .font(TX.Typography.ui)
                 .disabled(!captionsAvailable)
                 .help(!captionsAvailable ? TXL.t("record.captions.unavailable", "No disponible en este idioma") : "")
 
             if !captionsAvailable {
                 Text(TXL.t("record.captions.unavailable", "No disponible en este idioma"))
-                    .font(.system(size: 11))
+                    .font(TX.Typography.secondary)
                     .foregroundStyle(TX.Colors.textSecondary)
             }
+
+            ProcessingLine(work: .recording)
+
+            // On its own line: next to the button, Spanish does not fit in 340 points.
+            if source == .meeting { MeetingNoticeMenu() }
 
             HStack {
                 Spacer()
                 Button(TXL.t("record.popover.start", "Empezar a grabar")) { recording.start() }
                     .buttonStyle(TXPrimaryButtonStyle())
+                    .fixedSize()
                     .keyboardShortcut(.defaultAction)
                     .disabled(recording.permissionState(for: source) == .denied || recording.isActive)
             }
@@ -88,11 +91,32 @@ struct RecordPopover: View {
     }
 
     private func updatePreview() {
-        if source == .microphone, recording.permissionState(for: .microphone) == .granted,
+        if (source == .microphone || source == .meeting), recording.permissionState(for: .microphone) == .granted,
            recorder.selectedMicrophone?.isDefault ?? true {
             preview.start()
         } else {
             preview.stop()
+        }
+    }
+
+    private func sourceTitle(for kind: SystemAudioRecorder.AudioSource) -> String {
+        switch kind {
+        case .microphone: return TXL.t("record.source.mic", "Micrófono")
+        case .system: return TXL.t("record.source.system", "Audio del sistema")
+        case .meeting: return TXL.t("record.source.meeting.full", "Reunión (sistema + micrófono)")
+        }
+    }
+
+    @ViewBuilder
+    private var micPicker: some View {
+        if !recorder.availableMicrophones.isEmpty {
+            Picker("", selection: Binding(get: { recorder.selectedMicrophone?.id ?? 0 },
+                                          set: { id in recorder.selectedMicrophone = recorder.availableMicrophones.first { $0.id == id }; updatePreview() })) {
+                ForEach(recorder.availableMicrophones) { mic in Text(mic.name).tag(mic.id) }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .accessibilityLabel(TXL.t("record.mic.device", "Dispositivo de entrada"))
         }
     }
 
@@ -102,71 +126,102 @@ struct RecordPopover: View {
     private func sourceRow(_ kind: SystemAudioRecorder.AudioSource) -> some View {
         let selected = source == kind
         let permission = recording.permissionState(for: kind)
-        HStack(alignment: .top, spacing: 8) {
+        let title = sourceTitle(for: kind)
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 recorder.selectedSource = kind
             } label: {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(selected ? TX.Colors.purpleX : TX.Colors.textSecondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(kind == .microphone ? TXL.t("record.source.mic", "Micrófono") : TXL.t("record.source.system", "Audio del sistema"))
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(kind == .microphone ? TXL.t("record.source.mic", "Micrófono") : TXL.t("record.source.system", "Audio del sistema"))
-                        .font(.system(size: 13, weight: .medium))
+                HStack(spacing: 8) {
+                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                        .font(TX.Typography.icon)
+                        .foregroundStyle(selected ? TX.Colors.textPrimary : TX.Colors.textSecondary)
+                        .frame(width: 16)
+                    Text(title)
+                        .font(TX.Typography.uiMedium)
                         .foregroundStyle(TX.Colors.textPrimary)
                     Spacer()
-                    if selected, permission == .granted, kind == .microphone, preview.isRunning {
+                    if selected, permission == .granted, (kind == .microphone || kind == .meeting), preview.isRunning {
                         LevelFragments(level: preview.level, height: 14)
                     }
                 }
-                switch permission {
-                case .granted:
-                    if kind == .microphone {
-                        if !recorder.availableMicrophones.isEmpty {
-                            Picker("", selection: Binding(get: { recorder.selectedMicrophone?.id ?? 0 },
-                                                          set: { id in recorder.selectedMicrophone = recorder.availableMicrophones.first { $0.id == id }; updatePreview() })) {
-                                ForEach(recorder.availableMicrophones) { mic in Text(mic.name).tag(mic.id) }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                            .accessibilityLabel(TXL.t("record.mic.device", "Dispositivo de entrada"))
-                        }
-                    } else {
-                        Text(TXL.t("record.source.system.detail", "Todo el sonido del Mac"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(TX.Colors.textSecondary)
-                    }
-                case .notDetermined:
+                .frame(minHeight: TX.Size.minHit)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
+
+            if selected { details(kind, permission: permission).padding(.leading, 24) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// What the chosen source records, or the permission it needs.
+    private func details(_ kind: SystemAudioRecorder.AudioSource, permission: RecordingController.PermissionState) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch permission {
+            case .granted:
+                if kind == .microphone {
+                    micPicker
+                } else if kind == .meeting {
+                    Text(TXL.t("record.source.meeting.detail", "Tu voz y la de los demás en un solo archivo. Funciona también sin auriculares."))
+                        .font(TX.Typography.secondary)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    micPicker
+                } else {
+                    Text(TXL.t("record.source.system.detail", "Todo el sonido del Mac"))
+                        .font(TX.Typography.secondary)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                }
+            case .notDetermined:
+                if kind == .meeting {
+                    Text(TXL.t("permission.meeting.explain", "Para grabar la reunión, macOS te pedirá acceso al micrófono y a la grabación de pantalla. Transcriptor X solo captura audio."))
+                        .font(TX.Typography.secondary)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
                     Text(kind == .microphone
                          ? TXL.t("permission.mic.explain", "Para grabar tu voz, macOS te pedirá acceso al micrófono.")
                          : TXL.t("permission.screen.explain", "Para grabar el sonido del Mac, macOS te pedirá este permiso. Transcriptor X solo captura audio."))
-                        .font(.system(size: 12))
+                        .font(TX.Typography.secondary)
                         .foregroundStyle(TX.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button(TXL.t("permission.allow", "Permitir…")) {
-                        Task { await recording.requestPermission(for: kind); updatePreview() }
+                }
+                Button(TXL.t("permission.allow", "Permitir…")) {
+                    Task { await recording.requestPermission(for: kind); updatePreview() }
+                }
+                .buttonStyle(TXSecondaryButtonStyle(size: .small))
+            case .denied:
+                if kind == .meeting {
+                    let micMissing = recording.permissionState(for: .microphone) != .granted
+                    let sysMissing = recording.permissionState(for: .system) != .granted
+                    if micMissing {
+                        Text(TXL.t("permission.meeting.missingMic", "Falta el acceso al micrófono"))
+                            .font(TX.Typography.secondary)
+                            .foregroundStyle(TX.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(TXSecondaryButtonStyle(size: .small))
-                case .denied:
+                    if sysMissing {
+                        Text(TXL.t("permission.meeting.missingSystem", "Falta el acceso al audio del sistema"))
+                            .font(TX.Typography.secondary)
+                            .foregroundStyle(TX.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
                     Text(kind == .microphone
                          ? TXL.t("permission.mic.denied", "Sin acceso al micrófono")
                          : TXL.t("permission.screen.denied", "Sin acceso al audio del sistema. Puede que tengas que volver a abrir la app."))
-                        .font(.system(size: 12))
+                        .font(TX.Typography.secondary)
                         .foregroundStyle(TX.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button(TXL.t("permission.openSettings", "Abrir Ajustes del Sistema")) {
-                        recording.openPrivacySettings(for: kind)
-                    }
-                    .buttonStyle(TXBorderlessButtonStyle())
                 }
+                Button(TXL.t("permission.openSettings", "Abrir Ajustes del Sistema")) {
+                    recording.openPrivacySettings(for: kind)
+                }
+                .buttonStyle(TXBorderlessButtonStyle())
             }
         }
-        .accessibilityElement(children: .contain)
     }
 }
 

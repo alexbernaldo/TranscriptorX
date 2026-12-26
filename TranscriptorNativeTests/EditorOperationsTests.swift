@@ -166,6 +166,10 @@ final class EditorOperationsTests: XCTestCase {
         XCTAssertEqual(EditorOperations.segmentIndex(at: 4, in: segs), 1)
         XCTAssertNil(EditorOperations.segmentIndex(at: 7, in: segs))
         XCTAssertNil(EditorOperations.segmentIndex(at: 1, in: []))
+        // A short remark while someone else goes on speaking.
+        let meeting = [TranscriptionSegment(startTime: 0, endTime: 10, text: "largo"), TranscriptionSegment(startTime: 3, endTime: 4, text: "sí")]
+        XCTAssertEqual(EditorOperations.segmentIndex(at: 3.5, in: meeting), 1)
+        XCTAssertEqual(EditorOperations.segmentIndex(at: 6, in: meeting), 0)
         XCTAssertEqual(EditorOperations.wordIndex(at: 0.6, in: words), 1)
         XCTAssertEqual(EditorOperations.wordIndex(at: 0.95, in: words), 1)
         XCTAssertNil(EditorOperations.wordIndex(at: 3, in: words))
@@ -174,5 +178,114 @@ final class EditorOperationsTests: XCTestCase {
     func testWordRanges() {
         let text = "  Hola   a todos "
         XCTAssertEqual(EditorOperations.wordRanges(in: text).map { String(text[$0]) }, ["Hola", "a", "todos"])
+    }
+
+    // MARK: CJK and whitespace handling
+
+    func testWordsMatchIgnoresWhitespaceForCJK() {
+        let words = [Word(start: 0, end: 1, text: "你好"), Word(start: 1, end: 2, text: "世界")]
+        XCTAssertTrue(EditorOperations.wordsMatch(words, text: "你好世界"))
+    }
+
+    func testSplitCJKSegmentKeepsWordTimings() throws {
+        let cjkWords = [
+            Word(start: 0.0, end: 1.0, text: "你好"),
+            Word(start: 1.0, end: 2.0, text: "世界")
+        ]
+        let s = segment("你好世界", 0, 2, words: cjkWords)
+        let r = try XCTUnwrap(EditorOperations.split(s, atCharacterOffset: 2))
+        XCTAssertFalse(r.estimated)
+        XCTAssertEqual(r.left.text, "你好")
+        XCTAssertEqual(r.right.text, "世界")
+        XCTAssertEqual(r.left.words?.count, 1)
+        XCTAssertEqual(r.right.words?.count, 1)
+        XCTAssertEqual(r.left.endTime, 1.0)
+        XCTAssertEqual(r.right.startTime, 1.0)
+        XCTAssertEqual(r.right.endTime, 2.0)
+    }
+
+    // MARK: - Cleanup in DocumentEditor
+
+    @MainActor
+    func testApplyCleanupMarksIgnoredSegmentsDeletedAndIsUndoable() {
+        let suiteName = "tests.cleanup.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        let oldStore = TextCleanupPreferences.store
+        TextCleanupPreferences.store = testDefaults
+        defer {
+            testDefaults.removePersistentDomain(forName: suiteName)
+            TextCleanupPreferences.store = oldStore
+        }
+
+        let seg1 = segment("Hola mundo", 0, 1)
+        let seg2 = segment("[Music]", 1, 2)
+        let doc = Transcription(
+            title: "Prueba",
+            text: "Hola mundo [Music]",
+            language: "es",
+            duration: 2.0,
+            createdAt: Date(),
+            isFavorite: false,
+            segments: [seg1, seg2]
+        )
+        let editor = DocumentEditor(document: doc)
+        let undoManager = UndoManager()
+        editor.undoManager = undoManager
+
+        XCTAssertEqual(editor.visible.count, 2)
+        XCTAssertEqual(editor.document.segments?[1].isDeleted, false)
+
+        editor.applyCleanup()
+
+        XCTAssertEqual(editor.document.segments?.count, 2)
+        XCTAssertEqual(editor.document.segments?[0].isDeleted, false)
+        XCTAssertEqual(editor.document.segments?[1].isDeleted, true)
+        XCTAssertEqual(editor.visible.count, 1)
+        XCTAssertEqual(editor.visible[0].text, "Hola mundo")
+
+        undoManager.undo()
+
+        XCTAssertEqual(editor.document.segments?[1].isDeleted, false)
+        XCTAssertEqual(editor.visible.count, 2)
+        XCTAssertEqual(editor.visible[1].text, "[Music]")
+    }
+
+    @MainActor
+    func testApplyCleanupReplacementsOnPlainTextWhenNoSegments() {
+        let suiteName = "tests.cleanup.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        let oldStore = TextCleanupPreferences.store
+        TextCleanupPreferences.store = testDefaults
+        defer {
+            testDefaults.removePersistentDomain(forName: suiteName)
+            TextCleanupPreferences.store = oldStore
+        }
+
+        TextCleanupPreferences.replacements = [
+            GlobalReplaceItem(original: "hola", replacement: "adiós")
+        ]
+
+        let doc = Transcription(
+            title: "Prueba",
+            text: "hola mundo",
+            language: "es",
+            duration: 1.0,
+            createdAt: Date(),
+            isFavorite: false,
+            segments: nil
+        )
+        let editor = DocumentEditor(document: doc)
+        let undoManager = UndoManager()
+        editor.undoManager = undoManager
+
+        XCTAssertEqual(editor.document.text, "hola mundo")
+
+        editor.applyCleanup()
+
+        XCTAssertEqual(editor.document.text, "adiós mundo")
+
+        undoManager.undo()
+
+        XCTAssertEqual(editor.document.text, "hola mundo")
     }
 }

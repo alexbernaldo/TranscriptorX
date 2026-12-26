@@ -1,34 +1,62 @@
 import SwiftUI
 import AppKit
 
-/// One segment (spec 7.4, 7.5): 88 pt timestamp gutter with favourite star, speaker label on
-/// turn changes, text column. Selection is a block background, playback a 2 pt bar, the active
-/// word a word background, search matches amber: the four signals coexist without hiding each other.
-struct SegmentRow: View {
-    @ObservedObject var editor: DocumentEditor
+/// Everything that a row shows. A row is drawn again only when this changes.
+struct SegmentRowModel: Equatable {
     let segment: TranscriptionSegment
-    let index: Int
     let showsSpeaker: Bool
-    let isFirst: Bool
+    let speakerName: String?
     let stackedTimestamp: Bool
     let style: TX.TextStyle
-    let listFocused: Bool
+    let display: TranslationDisplay
+    let documentDuration: TimeInterval
+    let isSelected: Bool
+    let hasFocus: Bool
+    let isEditing: Bool
+    let isPlaying: Bool
+    let matches: [Range<String.Index>]
+    let currentMatch: Range<String.Index>?
+    let saveFailed: Bool
+    let isStartEstimated: Bool
+    let flashes: Bool
+    let showsTimes: Bool
+}
+
+/// One segment (spec 7.4, 7.5): time, text, and its star and menu at the right; the speaker when the turn changes.
+/// Selection is a block, playback the time and the word in orange, search matches amber: none hides the others.
+struct SegmentRow: View, Equatable {
+    @AppStorage(DoubtfulWords.enabledKey) private var marksDoubtful = true
+    /// Only for the actions: observing it would redraw every row with any change.
+    let editor: DocumentEditor
+    let model: SegmentRowModel
     @Binding var timesPopoverFor: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
     @State private var caret: Int?
 
-    private var isSelected: Bool { editor.selection.contains(segment.id) && !isEditing }
-    private var isEditing: Bool { editor.editingId == segment.id }
-    private var isPlaying: Bool { editor.playingSegmentId == segment.id }
-    private var duration: TimeInterval { editor.documentDuration }
+    init(editor: DocumentEditor, model: SegmentRowModel, timesPopoverFor: Binding<UUID?>) {
+        self.editor = editor
+        self.model = model
+        _timesPopoverFor = timesPopoverFor
+    }
+
+    static func == (first: SegmentRow, second: SegmentRow) -> Bool {
+        first.editor === second.editor && first.model == second.model
+    }
+
+    private var segment: TranscriptionSegment { model.segment }
+    private var style: TX.TextStyle { model.style }
+    private var stackedTimestamp: Bool { model.stackedTimestamp }
+    private var isSelected: Bool { model.isSelected }
+    private var isEditing: Bool { model.isEditing }
+    private var isPlaying: Bool { model.isPlaying }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if showsSpeaker || stackedTimestamp {
-                HStack(spacing: 8) {
+            if model.showsSpeaker || stackedTimestamp {
+                HStack(spacing: stackedTimestamp ? 8 : 0) {
                     if !stackedTimestamp { Color.clear.frame(width: TX.Size.timestampGutter) }
-                    if let speaker = segment.speaker, showsSpeaker {
+                    if let speaker = segment.speaker, model.showsSpeaker {
                         SpeakerLabel(editor: editor, speaker: speaker)
                     }
                     if stackedTimestamp { timestampButton }
@@ -37,6 +65,7 @@ struct SegmentRow: View {
             HStack(alignment: .top, spacing: 0) {
                 if !stackedTimestamp { gutter }
                 textColumn
+                margin
             }
         }
         .contentShape(Rectangle())
@@ -55,39 +84,64 @@ struct SegmentRow: View {
         .accessibilityAction(named: TXL.t("segment.adjustTimes", "Ajustar tiempos…")) { timesPopoverFor = segment.id }
     }
 
-    // MARK: Gutter (88 pt): timestamp, star, save error
+    // MARK: Time and save error
 
-    /// The star sits under the timestamp without adding height: it overlays the 12 pt gap,
-    /// keeping a 28 × 28 pt hit area (spec 10.6).
     private var gutter: some View {
         timestampButton
             .frame(width: TX.Size.timestampGutter, alignment: .leading)
             .overlay(alignment: .topLeading) {
-                HStack(spacing: 2) {
-                    starButton
-                    if editor.failedSaves.contains(segment.id) {
+                if model.saveFailed {
                     Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(TX.Typography.meta)
                         .foregroundStyle(TX.Colors.error)
                         .help(TXL.t("segment.saveFailed", "No se pudo guardar este cambio"))
                         .accessibilityLabel(TXL.t("segment.saveFailed", "No se pudo guardar este cambio"))
-                    }
+                        .offset(y: style.lineHeight)
                 }
-                .offset(x: -8, y: style.lineHeight - 8)
             }
             .padding(.top, isEditing ? 8 : 0)
     }
 
+    // MARK: Star and menu, level with the first line
+
+    private var margin: some View {
+        HStack(spacing: 0) {
+            starButton
+            menuButton
+        }
+        .padding(.leading, TX.Space.s4)
+        .frame(width: TX.Size.segmentMargin, height: style.lineHeight, alignment: .leading)
+    }
+
+    @ViewBuilder private var menuButton: some View {
+        if hovering && !isEditing {
+            Menu {
+                SegmentMenu(editor: editor, segment: segment, timesPopoverFor: $timesPopoverFor)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(TX.Typography.secondaryMedium)
+                    .foregroundStyle(TX.Colors.textSecondary)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .tint(TX.Colors.textSecondary)
+            .fixedSize()
+            .frame(width: TX.Size.minHit, height: TX.Size.minHit)
+            .help(TXL.t("segment.menu", "Acciones del segmento"))
+            .accessibilityLabel(TXL.t("segment.menu", "Acciones del segmento"))
+        }
+    }
+
     private var timestampButton: some View {
         Button { editor.clickedTimestamp(segment.id) } label: {
-            Text((editor.estimatedStarts.contains(segment.id) ? "≈" : "") + TXFormat.timestamp(segment.startTime, documentDuration: duration))
+            Text((model.isStartEstimated ? "≈" : "") + TXFormat.timestamp(segment.startTime, documentDuration: model.documentDuration))
                 .txStyle(TX.Typography.timestamp)
                 .foregroundStyle(timestampColor)
                 .frame(minHeight: style.lineHeight, alignment: .center)
         }
         .buttonStyle(.plain)
         .help("\(TXFormat.precise(segment.startTime)) – \(TXFormat.precise(segment.endTime))")
-        .popover(isPresented: Binding(get: { timesPopoverFor == segment.id }, set: { if !$0 { timesPopoverFor = nil } }),
+        .popover(isPresented: Binding(get: { model.showsTimes }, set: { if !$0 { timesPopoverFor = nil } }),
                  arrowEdge: .trailing) {
             AdjustTimesPopover(editor: editor, segment: segment) { timesPopoverFor = nil }
         }
@@ -95,7 +149,7 @@ struct SegmentRow: View {
     }
 
     private var timestampColor: Color {
-        if editor.flashTimestamp == segment.id { return TX.Colors.accentText }
+        if model.flashes { return TX.Colors.accentText }
         if isPlaying { return TX.Colors.accentText }
         if isSelected { return TX.Colors.textSecondary }
         return TX.Colors.textTertiary
@@ -105,8 +159,8 @@ struct SegmentRow: View {
         if segment.isFavorite || hovering {
             Button { editor.toggleFavorite([segment.id]) } label: {
                 Image(systemName: segment.isFavorite ? "star.fill" : "star")
-                    .font(.system(size: 11))
-                    .foregroundStyle(segment.isFavorite ? TX.Colors.accentText : TX.Colors.textTertiary)
+                    .font(TX.Typography.meta)
+                    .foregroundStyle(segment.isFavorite ? TX.Colors.textPrimary : TX.Colors.textTertiary)
                     .frame(width: TX.Size.minHit, height: TX.Size.minHit)
                     .contentShape(Rectangle())
             }
@@ -121,81 +175,72 @@ struct SegmentRow: View {
     // MARK: Text column
 
     private var textColumn: some View {
-        ZStack(alignment: .topTrailing) {
-            SegmentTextView(
-                text: segment.text,
-                style: style,
-                isEditing: isEditing,
-                highlights: highlights,
-                reduceMotion: reduceMotion,
-                accessibilityLabel: accessibilityLabel,
-                onClick: { word in
-                    editor.clicked(segment: segment.id, wordIndex: word)
-                },
-                onDoubleClick: { char in
-                    caret = char
-                    editor.beginEditing(segment.id)
-                },
-                onCommit: { text in editor.commitEditing(segment.id, text: text) },
-                onCommitNext: { text in editor.commitAndEditNext(segment.id, text: text) },
-                onSplit: { text, offset in editor.splitEditing(segment.id, text: text, at: offset) },
-                onMoveEdge: { text, delta in editor.commitAndMove(segment.id, text: text, delta: delta) },
-                initialCaret: caret
-            )
-            .frame(maxWidth: TX.Size.readingColumn, alignment: .leading)
-            .padding(.vertical, isEditing ? 8 : 0)
-            .padding(.horizontal, isEditing ? 12 : 0)
+        textContent.background(background)
+    }
 
-            if hovering && !isEditing {
-                Menu {
-                    SegmentMenu(editor: editor, segment: segment, timesPopoverFor: $timesPopoverFor)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(TX.Colors.textSecondary)
+    @ViewBuilder private var textContent: some View {
+        switch model.display {
+        case .original:
+            segmentTextView
+        case .translated(let lang):
+            Text(segment.translations?[lang] ?? segment.text)
+                .txStyle(style)
+                .foregroundStyle(TX.Colors.textPrimary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    PlaybackController.shared.seek(to: segment.startTime)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .frame(width: TX.Size.minHit, height: TX.Size.minHit)
-                .offset(x: 4, y: -4)
-                .help(TXL.t("segment.menu", "Acciones del segmento"))
-                .accessibilityLabel(TXL.t("segment.menu", "Acciones del segmento"))
-            }
-        }
-        .background(background)
-        .overlay(alignment: .leading) {
-            if isPlaying {
-                Rectangle().fill(TX.Colors.purpleX).frame(width: 2)
-                    .offset(x: -8)
-                    .accessibilityHidden(true)
-            }
-        }
-        .overlay {
-            // Segments are custom views: 2 pt purple ring at 2 pt distance when focused by keyboard (spec 10.1).
-            if listFocused && isSelected && editor.selection.count == 1 {
-                RoundedRectangle(cornerRadius: TX.Radius.row + 2, style: .continuous)
-                    .strokeBorder(TX.Colors.purpleX, lineWidth: 2)
-                    .padding(-10)
-                    .accessibilityHidden(true)
+        case .bilingual(let lang):
+            VStack(alignment: .leading, spacing: 0) {
+                segmentTextView
+                if let trans = segment.translations?[lang], !trans.isEmpty {
+                    Text(trans)
+                        .txStyle(style)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                }
             }
         }
     }
 
+    private var segmentTextView: some View {
+        SegmentTextView(
+            text: segment.text,
+            style: style,
+            isEditing: isEditing,
+            highlights: highlights,
+            // The word highlight hides in the segment being edited (nothing moves under the caret).
+            activeWord: isPlaying && !isEditing ? editor.activeWord : .none,
+            reduceMotion: reduceMotion,
+            accessibilityLabel: accessibilityLabel,
+            onClick: { word in
+                editor.clicked(segment: segment.id, wordIndex: word)
+            },
+            onDoubleClick: { char in
+                caret = char
+                editor.beginEditing(segment.id)
+            },
+            onCommit: { text in editor.commitEditing(segment.id, text: text) },
+            onCommitNext: { text in editor.commitAndEditNext(segment.id, text: text) },
+            onSplit: { text, offset in editor.splitEditing(segment.id, text: text, at: offset) },
+            onMoveEdge: { text, delta in editor.commitAndMove(segment.id, text: text, delta: delta) },
+            initialCaret: caret
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, isEditing ? 8 : 0)
+        .padding(.horizontal, isEditing ? 12 : 0)
+    }
+
     @ViewBuilder private var background: some View {
         if isEditing {
+            EditingOutline()
+        } else if isSelected || hovering {
             RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)
-                .fill(TX.Colors.bgSurface)
-                .overlay(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)
-                    .strokeBorder(TX.Colors.purpleX.opacity(0.6), lineWidth: 1))
-        } else if isSelected {
-            RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)
-                .fill(listFocused ? TX.Colors.selectionRow : TX.Colors.selectionRowInactive)
-                .padding(.horizontal, -8)
-                .padding(.vertical, -4)
-        } else if hovering {
-            RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)
-                .fill(TX.Colors.bgHover)
+                .fill(!isSelected ? TX.Colors.bgHover : model.hasFocus ? TX.Colors.selectionRow : TX.Colors.selectionRowInactive)
                 .padding(.horizontal, -8)
                 .padding(.vertical, -4)
         }
@@ -203,27 +248,41 @@ struct SegmentRow: View {
 
     private var highlights: SegmentTextView.Highlights {
         var h = SegmentTextView.Highlights()
-        // The word highlight hides in the segment being edited (nothing moves under the caret).
-        if isPlaying, !isEditing { h.activeWord = editor.activeWordIndex }
-        let matches = editor.matches.filter { $0.segmentId == segment.id }
-        h.matches = matches.map { NSRange($0.range, in: segment.text) }
-        if let current = editor.currentMatch, current.segmentId == segment.id {
-            h.currentMatch = NSRange(current.range, in: segment.text)
+        h.matches = model.matches.map { NSRange($0, in: segment.text) }
+        h.currentMatch = model.currentMatch.map { NSRange($0, in: segment.text) }
+        if marksDoubtful {
+            let doubtful = DoubtfulWords.indices(in: segment)
+            if !doubtful.isEmpty {
+                let ranges = EditorOperations.wordRanges(in: segment.text)
+                h.doubtful = doubtful.filter { $0 < ranges.count }.map { NSRange(ranges[$0], in: segment.text) }
+            }
         }
         return h
     }
 
     /// «Marta, 1 minuto 12 segundos, favorito: texto del segmento»
-    private var accessibilityLabel: String {
+    var accessibilityLabel: String {
         var parts: [String] = []
-        if let s = segment.speaker { parts.append(editor.speakerName(s)) }
+        if let name = model.speakerName { parts.append(name) }
         parts.append(TXFormat.spokenDuration(segment.startTime))
         if segment.isFavorite { parts.append(TXL.t("segment.a11y.favorite", "favorito")) }
-        return parts.joined(separator: ", ") + ": " + segment.text
+        let prefix = parts.joined(separator: ", ") + ": "
+        switch model.display {
+        case .original:
+            return prefix + segment.text
+        case .translated(let lang):
+            return prefix + (segment.translations?[lang] ?? segment.text)
+        case .bilingual(let lang):
+            if let trans = segment.translations?[lang], !trans.isEmpty {
+                return prefix + segment.text + " " + TXL.t("segment.a11y.translation", "Traducción:") + " " + trans
+            } else {
+                return prefix + segment.text
+            }
+        }
     }
 }
 
-// MARK: - Speaker label (shape + small caps name in the speaker colour)
+// MARK: - Speaker label (shape + name in the speaker colour)
 
 struct SpeakerLabel: View {
     @ObservedObject var editor: DocumentEditor
@@ -238,7 +297,7 @@ struct SpeakerLabel: View {
             if renaming {
                 TextField("", text: $draft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(TX.Typography.secondaryMedium)
                     .frame(width: 160)
                     .focused($focused)
                     .onSubmit { editor.renameSpeaker(speaker, to: draft); renaming = false }
@@ -260,8 +319,7 @@ struct SpeakerLabel: View {
                     }
                 } label: {
                     Text(speakerTitle)
-                        .font(.system(size: 12, weight: editor.selectedSpeaker == speaker ? .bold : .semibold))
-                        .tracking(0.4)
+                        .font(TX.Typography.uiSemibold)
                         .foregroundStyle(TX.Speakers.color(speaker))
                 }
                 .menuStyle(.button)
@@ -273,7 +331,7 @@ struct SpeakerLabel: View {
     }
 
     private var speakerTitle: String {
-        let name = editor.speakerName(speaker).uppercased()
+        let name = editor.speakerName(speaker)
         return TX.Speakers.needsNumber(speaker) ? "H\(speaker + 1) · \(name)" : name
     }
 }
@@ -374,15 +432,12 @@ struct SegmentMenu: View {
         }
         Divider()
         Button(TXL.t("segment.copyText", "Copiar texto")) { copy(segment.text) }
-        Button(TXL.t("segment.copyWithTime", "Copiar con timestamp")) {
+        Button(TXL.t("segment.copyWithTime", "Copiar con el tiempo")) {
             copy("[\(TXFormat.timestamp(segment.startTime, documentDuration: editor.documentDuration))] \(segment.text)")
         }
     }
 
-    private func copy(_ s: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
-    }
+    private func copy(_ text: String) { Clipboard.copyAndTell(text) }
 }
 
 // MARK: - Adjust timestamps (280 pt popover, spec 7.11)
@@ -440,7 +495,7 @@ struct AdjustTimesPopover: View {
     private func validationText(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(TX.Colors.error).accessibilityHidden(true)
-            Text(text).font(.system(size: 12)).foregroundStyle(TX.Colors.textPrimary)
+            Text(text).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -449,10 +504,10 @@ struct AdjustTimesPopover: View {
     /// SF Mono field «00:01:12,400» with stepper (↑/↓ ±0,1 s; ⇧ ±1 s) and «Usar posición actual».
     private func timeField(_ label: String, value: Binding<TimeInterval>, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 12)).foregroundStyle(TX.Colors.textSecondary)
+            Text(label).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
             HStack(spacing: 6) {
                 TextField("", text: text)
-                    .font(.system(size: 12, design: .monospaced).monospacedDigit())
+                    .font(TX.Typography.technical)
                     .txField()
                     .focused($focusedField, equals: label)
                     .onSubmit { commit(text.wrappedValue, into: value, text: text) }

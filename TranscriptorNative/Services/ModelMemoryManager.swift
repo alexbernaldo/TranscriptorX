@@ -1,29 +1,100 @@
 import Foundation
 import AppKit
 
-/// Gestor de memoria elástico para modelos locales en el proceso de la app (Parakeet y Nemotron).
+/// Política de retención de modelos en memoria tras terminar su uso o pasar a reposo.
+enum ModelRetention: String, CaseIterable, Identifiable {
+    case immediately = "immediately"
+    case fiveMinutes = "fiveMinutes"
+    case tenMinutes = "tenMinutes"
+    case thirtyMinutes = "thirtyMinutes"
+    case never = "never"
+
+    var id: String { rawValue }
+
+    var idleSeconds: TimeInterval? {
+        switch self {
+        case .immediately:
+            return 0
+        case .fiveMinutes:
+            return 300
+        case .tenMinutes:
+            return 600
+        case .thirtyMinutes:
+            return 1800
+        case .never:
+            return nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .immediately:
+            return TXL.t("models.retention.immediately", "No mantener")
+        case .fiveMinutes:
+            return TXL.t("models.retention.fiveMinutes", "5 min")
+        case .tenMinutes:
+            return TXL.t("models.retention.tenMinutes", "10 min")
+        case .thirtyMinutes:
+            return TXL.t("models.retention.thirtyMinutes", "30 min")
+        case .never:
+            return TXL.t("models.retention.never", "Siempre")
+        }
+    }
+}
+
+/// Gestor de memoria elástico para modelos locales en el proceso de la app (Parakeet, Nemotron, Cohere y Whisper).
 ///
 /// Reglas de la especificación:
-/// - Descarga tras 5 min de inactividad o 60 s en segundo plano.
+/// - Descarga configurable tras inactividad (inmediatamente, 5 min, 10 min, 30 min, nunca).
+/// - 60 s en segundo plano (salvo si el modelo está en uso activo o la retención es .never).
 /// - Notificaciones `NSApplication.willResignActiveNotification` y `didBecomeActiveNotification`.
 /// - Permite liberar la memoria inmediatamente a petición del usuario («Liberar ahora»).
 @MainActor
 final class ModelMemoryManager: ObservableObject {
     static let shared = ModelMemoryManager()
+    static let retentionKey = "models.retention"
 
     @Published private(set) var activeModelId: String?
     @Published private(set) var lastActivity: Date?
+    /// Stays loaded after the idle and background timers; only «Liberar ahora» unloads it.
+    @Published private(set) var pinnedModelId: String?
+    /// Asked to free the memory while a model works: it is freed when the work ends.
+    @Published private(set) var freesAfterUse = false
+    /// Called when another model stops being used, in case it took the place of the pinned one.
+    var onOtherModelReleased: (() -> Void)?
+
+    @Published var retention: ModelRetention {
+        didSet {
+            defaults.set(retention.rawValue, forKey: Self.retentionKey)
+            applyRetentionChange()
+        }
+    }
+
+    private var activeUseCounts: [String: Int] = [:]
+
+    var isAnyModelInUse: Bool {
+        activeUseCounts.values.contains { $0 > 0 }
+    }
 
     private var idleTimer: Task<Void, Never>?
     private var backgroundTimer: Task<Void, Never>?
 
-    private let idleTimeout: TimeInterval = 300 // 5 minutos
     private let backgroundTimeout: TimeInterval = 60 // 60 segundos
 
-    private var unregisterHooks: [() -> Void] = []
-    private var unloadHandlers: [() async -> Void] = []
+    private let defaults: UserDefaults
+    private let sleeper: (TimeInterval) async -> Void
 
-    private init() {
+    private var unregisterHooks: [() -> Void] = []
+    private var unloadHandlers: [(_ keeping: String?) async -> Void] = []
+
+    init(
+        defaults: UserDefaults = .standard,
+        sleeper: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+    ) {
+        self.defaults = defaults
+        self.sleeper = sleeper
+        self.retention = defaults.string(forKey: Self.retentionKey).flatMap(ModelRetention.init(rawValue:)) ?? .fiveMinutes
+
         let center = NotificationCenter.default
         let resignObserver = center.addObserver(
             forName: NSApplication.willResignActiveNotification,
@@ -51,8 +122,50 @@ final class ModelMemoryManager: ObservableObject {
         unregisterHooks.forEach { $0() }
     }
 
-    func registerUnloadHandler(_ handler: @escaping () async -> Void) {
+    /// The handler frees its models except the one it is told to keep.
+    func registerUnloadHandler(_ handler: @escaping (_ keeping: String?) async -> Void) {
         unloadHandlers.append(handler)
+    }
+
+    func setPinned(_ modelId: String?) {
+        guard modelId != pinnedModelId else { return }
+        pinnedModelId = modelId
+        // The model that was pinned goes back to the normal timers.
+        if activeModelId != nil { resetIdleTimer() }
+    }
+
+    func beginUse(_ id: String) {
+        activeUseCounts[id, default: 0] += 1
+        notifyModelInUse(id)
+        idleTimer?.cancel()
+        idleTimer = nil
+        backgroundTimer?.cancel()
+        backgroundTimer = nil
+    }
+
+    func endUse(_ id: String) async {
+        let count = max(0, (activeUseCounts[id] ?? 0) - 1)
+        if count == 0 {
+            activeUseCounts.removeValue(forKey: id)
+        } else {
+            activeUseCounts[id] = count
+        }
+
+        lastActivity = Date()
+
+        if !isAnyModelInUse {
+            if freesAfterUse {
+                await unloadAll()
+            } else if retention == .immediately {
+                await unloadIdle()
+            } else if retention == .never {
+                idleTimer?.cancel()
+                idleTimer = nil
+            } else {
+                resetIdleTimer()
+            }
+            if let pinnedModelId, pinnedModelId != id { onOtherModelReleased?() }
+        }
     }
 
     func notifyModelInUse(_ id: String) {
@@ -60,51 +173,94 @@ final class ModelMemoryManager: ObservableObject {
         lastActivity = Date()
         backgroundTimer?.cancel()
         backgroundTimer = nil
-        resetIdleTimer()
-    }
-
-    func resetIdleTimer() {
-        idleTimer?.cancel()
-        idleTimer = Task { [weak self] in
-            guard let self else { return }
-            try? await Task.sleep(nanoseconds: UInt64(self.idleTimeout * 1_000_000_000))
-            if !Task.isCancelled {
-                await self.unloadAll()
-            }
-        }
-    }
-
-    private func handleWillResignActive() {
-        backgroundTimer?.cancel()
-        guard activeModelId != nil else { return }
-        backgroundTimer = Task { [weak self] in
-            guard let self else { return }
-            try? await Task.sleep(nanoseconds: UInt64(self.backgroundTimeout * 1_000_000_000))
-            if !Task.isCancelled {
-                await self.unloadAll()
-            }
-        }
-    }
-
-    private func handleDidBecomeActive() {
-        backgroundTimer?.cancel()
-        backgroundTimer = nil
-        if activeModelId != nil {
+        if !isAnyModelInUse {
             resetIdleTimer()
         }
     }
 
+    func resetIdleTimer() {
+        idleTimer?.cancel()
+        idleTimer = nil
+        guard !isAnyModelInUse, retention != .never, let seconds = retention.idleSeconds else {
+            return
+        }
+        idleTimer = Task { [weak self] in
+            guard let self else { return }
+            await self.sleeper(seconds)
+            if !Task.isCancelled {
+                await self.unloadIdle()
+            }
+        }
+    }
+
+    func handleWillResignActive() {
+        backgroundTimer?.cancel()
+        backgroundTimer = nil
+        guard activeModelId != nil else { return }
+        guard !isAnyModelInUse && retention != .never else { return }
+        backgroundTimer = Task { [weak self] in
+            guard let self else { return }
+            await self.sleeper(self.backgroundTimeout)
+            if !Task.isCancelled {
+                await self.unloadIdle()
+            }
+        }
+    }
+
+    func handleDidBecomeActive() {
+        backgroundTimer?.cancel()
+        backgroundTimer = nil
+        if activeModelId != nil && !isAnyModelInUse {
+            resetIdleTimer()
+        }
+    }
+
+    private func applyRetentionChange() {
+        guard activeModelId != nil && !isAnyModelInUse else { return }
+        if retention == .immediately {
+            Task { [weak self] in
+                await self?.unloadIdle()
+            }
+        } else if retention == .never {
+            idleTimer?.cancel()
+            idleTimer = nil
+        } else {
+            resetIdleTimer()
+        }
+    }
+
+    /// Frees everything except the pinned model.
+    func unloadIdle() async {
+        await unload(keeping: pinnedModelId)
+    }
+
+    /// «Liberar ahora»: it never interrupts the work in progress.
+    func free() async {
+        if isAnyModelInUse {
+            freesAfterUse = true
+        } else {
+            await unloadAll()
+        }
+    }
+
+    /// Frees everything.
     func unloadAll() async {
+        freesAfterUse = false
+        await unload(keeping: nil)
+        activeUseCounts.removeAll()
+    }
+
+    private func unload(keeping modelId: String?) async {
         idleTimer?.cancel()
         idleTimer = nil
         backgroundTimer?.cancel()
         backgroundTimer = nil
 
         for handler in unloadHandlers {
-            await handler()
+            await handler(modelId)
         }
 
-        activeModelId = nil
-        lastActivity = nil
+        activeModelId = modelId
+        if modelId == nil { lastActivity = nil }
     }
 }

@@ -3,7 +3,7 @@ import AppKit
 
 // MARK: - Button families (spec 3.4)
 //
-// Shared states: hover = bg.hover or one step lighter; pressed = bg.pressed or purple.700;
+// Shared states: hover = bg.hover or one step lighter; pressed = bg.pressed or orange.700;
 // focus = system ring in the accent colour; disabled = text.disabled and 50 % fill, no hover.
 // Pressed is immediate; release eases out in 120 ms (spec 9.5).
 
@@ -19,7 +19,7 @@ enum TXButtonSize {
     var horizontalPadding: CGFloat { self == .large ? 18 : (self == .small ? 10 : 14) }
 }
 
-private struct HoverTracking<Content: View>: View {
+struct HoverTracking<Content: View>: View {
     let content: (Bool) -> Content
     @State private var hovering = false
     var body: some View {
@@ -32,12 +32,13 @@ struct TXPrimaryButtonStyle: ButtonStyle {
     var size: TXButtonSize = .regular
     var fullWidth = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         HoverTracking { hovering in
             configuration.label
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(isEnabled ? TX.Colors.textOnAccent : TX.Colors.textOnAccent.opacity(0.6))
+                .font(TX.Typography.uiSemibold)
+                .foregroundStyle(isEnabled ? TX.Colors.inkOnAccent : TX.Colors.inkOnAccent.opacity(0.6))
                 .lineLimit(1)
                 .padding(.horizontal, size.horizontalPadding)
                 .frame(minHeight: size.height)
@@ -47,15 +48,16 @@ struct TXPrimaryButtonStyle: ButtonStyle {
                         .fill(fill(pressed: configuration.isPressed, hovering: hovering))
                 )
                 .contentShape(Rectangle())
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
                 .animation(configuration.isPressed ? nil : TX.Motion.release, value: configuration.isPressed)
                 .animation(TX.Motion.hover, value: hovering)
         }
     }
 
     private func fill(pressed: Bool, hovering: Bool) -> Color {
-        guard isEnabled else { return TX.Colors.purple600.opacity(0.5) }
-        if pressed { return TX.Colors.purple700 }
-        return hovering ? TX.Colors.purple600Hover : TX.Colors.purple600
+        guard isEnabled else { return TX.Colors.accentFill.opacity(0.5) }
+        if pressed { return TX.Colors.accentFillPressed }
+        return hovering ? TX.Colors.accentFillHover : TX.Colors.accentFill
     }
 }
 
@@ -68,7 +70,7 @@ struct TXSecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         HoverTracking { hovering in
             configuration.label
-                .font(.system(size: 13, weight: .regular))
+                .font(TX.Typography.ui)
                 .foregroundStyle(foreground)
                 .lineLimit(1)
                 .padding(.horizontal, size.horizontalPadding)
@@ -94,15 +96,15 @@ struct TXSecondaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Purple text, no fill until hover. Tertiary actions and links.
+/// Only text until hover. Tertiary actions and links.
 struct TXBorderlessButtonStyle: ButtonStyle {
-    var tint: Color = TX.Colors.accentText
+    var tint: Color = TX.Colors.textPrimary
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         HoverTracking { hovering in
             configuration.label
-                .font(.system(size: 13, weight: .medium))
+                .font(TX.Typography.uiMedium)
                 .foregroundStyle(isEnabled ? tint : TX.Colors.textDisabled)
                 .lineLimit(1)
                 .padding(.horizontal, 6)
@@ -142,7 +144,7 @@ struct TXIconButtonStyle: ButtonStyle {
     private var foreground: Color {
         guard isEnabled else { return TX.Colors.textDisabled }
         if let tint { return tint }
-        return isActive ? TX.Colors.accentText : TX.Colors.textSecondary
+        return isActive ? TX.Colors.textPrimary : TX.Colors.textSecondary
     }
 }
 
@@ -160,7 +162,6 @@ struct TXRowButtonStyle: ButtonStyle {
                         .fill(background(pressed: configuration.isPressed, hovering: hovering))
                 )
                 .contentShape(Rectangle())
-                .animation(TX.Motion.hover, value: hovering)
         }
     }
 
@@ -174,13 +175,11 @@ struct TXRowButtonStyle: ButtonStyle {
 // MARK: - Status tag (18 pt, radius 4, 11 Medium, fill 14 %)
 
 enum TXTagKind {
-    case neutral, purple, info, success, warning, error
+    case neutral, success, warning, error
 
     var color: Color {
         switch self {
         case .neutral: return TX.Colors.textSecondary
-        case .purple: return TX.Colors.purpleX
-        case .info: return TX.Colors.info
         case .success: return TX.Colors.success
         case .warning: return TX.Colors.warning
         case .error: return TX.Colors.error
@@ -194,7 +193,7 @@ struct TXStatusTag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .medium))
+            .font(TX.Typography.meta)
             .foregroundStyle(kind == .neutral ? TX.Colors.textSecondary : TX.Colors.textPrimary)
             .lineLimit(1)
             .padding(.horizontal, 6)
@@ -211,7 +210,7 @@ struct TXChip: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .medium))
+            .font(TX.Typography.meta)
             .foregroundStyle(TX.Colors.textSecondary)
             .lineLimit(1)
             .padding(.horizontal, 6)
@@ -234,7 +233,7 @@ enum TXProgressKind: Equatable {
 struct TXProgressLine: View {
     var kind: TXProgressKind
     var height: CGFloat = 3
-    var tint: Color = TX.Colors.purpleX
+    var tint: Color = TX.Colors.accentFill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -247,7 +246,11 @@ struct TXProgressLine: View {
                         .frame(width: max(height, geo.size.width * CGFloat(min(max(value, 0), 1))))
                 case .indeterminate:
                     Capsule().fill(TX.Colors.bgControl)
-                    IndeterminateSweep(width: geo.size.width, height: height, tint: tint, animated: !reduceMotion)
+                    if reduceMotion {
+                        Capsule().fill(tint).frame(width: geo.size.width * 0.3, height: height).offset(x: geo.size.width * 0.35)
+                    } else {
+                        EndlessAnimation(kind: .sweep, color: tint)
+                    }
                 case .waiting:
                     DashedTrack(height: height)
                 }
@@ -256,26 +259,6 @@ struct TXProgressLine: View {
         }
         .frame(height: height)
         .accessibilityHidden(true)
-    }
-}
-
-private struct IndeterminateSweep: View {
-    let width: CGFloat
-    let height: CGFloat
-    let tint: Color
-    let animated: Bool
-    @State private var phase: CGFloat = 0
-
-    var body: some View {
-        let segment = width * 0.3
-        Capsule()
-            .fill(tint)
-            .frame(width: segment, height: height)
-            .offset(x: animated ? -segment + phase * (width + segment) : (width - segment) / 2)
-            .onAppear {
-                guard animated else { return }
-                withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) { phase = 1 }
-            }
     }
 }
 
@@ -302,20 +285,18 @@ struct DashedTrack: View {
 struct WaitingFragments: View {
     var color: Color = TX.Colors.textTertiary
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var animate = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<3, id: \.self) { i in
-                Capsule()
-                    .fill(color)
-                    .frame(width: 6, height: 2)
-                    .opacity(reduceMotion ? 0.6 : (animate ? 1 : 0.3))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.6).repeatForever(autoreverses: true).delay(Double(i) * 0.15),
-                               value: animate)
+        Group {
+            if reduceMotion {
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { _ in Capsule().fill(color).opacity(0.6).frame(width: 6, height: 2) }
+                }
+            } else {
+                EndlessAnimation(kind: .fragments, color: color)
             }
         }
-        .onAppear { animate = true }
+        .frame(width: 26, height: 2)
         .accessibilityHidden(true)
     }
 }
@@ -323,7 +304,7 @@ struct WaitingFragments: View {
 /// Five vertical fragments that follow an audio level (0…1). Used by recording, panel and dictation.
 struct LevelFragments: View {
     var level: Float
-    var color: Color = TX.Colors.purpleX
+    var color: Color = TX.Colors.accentFill
     var height: CGFloat = 16
     /// When true the fragments align into a flat line (dictation "Transcribing").
     var aligned = false
@@ -331,21 +312,22 @@ struct LevelFragments: View {
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
             ForEach(0..<5, id: \.self) { i in
-                let threshold = Float(i) / 5
-                let active = level > threshold
+                let active = Self.isActive(i, level: level)
                 Capsule()
                     .fill(color.opacity(aligned ? 1 : (active ? 1 : 0.3)))
-                    .frame(width: aligned ? 6 : 3, height: aligned ? 3 : barHeight(i))
+                    .frame(width: aligned ? 6 : 3, height: aligned ? 3 : Self.barHeight(i, level: level, of: height))
             }
         }
         .frame(height: height)
         .accessibilityHidden(true)
     }
 
-    private func barHeight(_ i: Int) -> CGFloat {
-        let shape: [CGFloat] = [0.45, 0.75, 1, 0.75, 0.45]
-        let l = CGFloat(min(max(level, 0), 1))
-        return max(3, height * shape[i] * (0.35 + 0.65 * l))
+    static let shape: [CGFloat] = [0.45, 0.75, 1, 0.75, 0.45]
+
+    static func isActive(_ index: Int, level: Float) -> Bool { level > Float(index) / 5 }
+
+    static func barHeight(_ index: Int, level: Float, of height: CGFloat) -> CGFloat {
+        max(3, height * shape[index] * (0.35 + 0.65 * CGFloat(min(max(level, 0), 1))))
     }
 }
 
@@ -400,20 +382,19 @@ struct SpeakerShape: Shape {
     }
 }
 
-// MARK: - Group header (11 Medium small caps)
+// MARK: - Group header
 
 struct TXGroupHeader: View {
     let title: String
     var trailing: String? = nil
     var body: some View {
         HStack(spacing: 6) {
-            Text(title.uppercased())
-                .font(.system(size: 11, weight: .medium))
-                .tracking(0.2)
-                .foregroundStyle(TX.Colors.textTertiary)
+            Text(title)
+                .font(TX.Typography.uiSemibold)
+                .foregroundStyle(TX.Colors.textSecondary)
             if let trailing {
                 Text(trailing)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(TX.Typography.meta)
                     .foregroundStyle(TX.Colors.textTertiary)
             }
             Spacer(minLength: 0)
@@ -437,7 +418,7 @@ struct TXEmptyState<Action: View>: View {
                 CruceSymbol(style: .mono(TX.Colors.textTertiary)).frame(width: 40, height: 40)
             } else if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 40, weight: .regular))
+                    .font(TX.Typography.emptyIcon)
                     .foregroundStyle(TX.Colors.textTertiary)
                     .accessibilityHidden(true)
             }
@@ -480,7 +461,7 @@ struct TXFieldChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .textFieldStyle(.plain)
-            .font(.system(size: 13))
+            .font(TX.Typography.ui)
             .padding(.horizontal, 8)
             .frame(minHeight: height)
             .background(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous).fill(TX.Colors.bgSurface))
@@ -507,5 +488,106 @@ struct TXSeparator: View {
             .fill(TX.Colors.separator)
             .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Copy button
+
+/// Says «Copiado» only if it was copied, without changing its width.
+struct CopyButton: View {
+    private let title: String
+    private let icon: String?
+    private let text: () async -> String?
+    @State private var copied = false
+    @State private var reset: Task<Void, Never>?
+
+    /// Nothing is copied when there is no text. With `icon` the title is only for VoiceOver.
+    init(title: String = TXL.t("common.copy", "Copiar"), icon: String? = nil, text: @escaping () async -> String?) {
+        self.title = title
+        self.icon = icon
+        self.text = text
+    }
+
+    var body: some View {
+        let done = TXL.t("common.copied", "Copiado")
+        Button {
+            reset?.cancel()
+            reset = Task {
+                guard let text = await text(), Clipboard.copy(text) else { return }
+                copied = true
+                try? await Task.sleep(for: .seconds(1.6))
+                if !Task.isCancelled { copied = false }
+            }
+        } label: {
+            ZStack {
+                if let icon {
+                    Image(systemName: icon).opacity(copied ? 0 : 1)
+                    Image(systemName: "checkmark").opacity(copied ? 1 : 0)
+                } else {
+                    Text(title).opacity(copied ? 0 : 1)
+                    Text(done).opacity(copied ? 1 : 0)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(copied ? done : title)
+        }
+        .onDisappear { reset?.cancel() }
+    }
+}
+
+@MainActor
+enum Clipboard {
+    @discardableResult
+    static func copy(_ text: String) -> Bool {
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// For the menus, which close before they can say anything.
+    static func copyAndTell(_ text: String) {
+        guard copy(text) else { return }
+        WorkspaceState.shared.showToast(ToastItem(icon: .success, text: TXL.t("common.copied", "Copiado")))
+    }
+}
+
+/// One of several options, of which one is chosen: a radio button, its text and what goes at the end.
+struct TXChoiceRow<Label: View, Trailing: View>: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @ViewBuilder let trailing: () -> Trailing
+    @State private var hovering = false
+
+    init(isSelected: Bool, action: @escaping () -> Void, @ViewBuilder label: @escaping () -> Label,
+         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+        self.isSelected = isSelected
+        self.action = action
+        self.label = label
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: TX.Space.s12) {
+            Button(action: action) {
+                HStack(spacing: TX.Space.s12) {
+                    Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                        .font(TX.Typography.icon)
+                        .foregroundStyle(isSelected ? TX.Colors.accentFill : TX.Colors.textSecondary)
+                        .accessibilityHidden(true)
+                    label().frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            trailing()
+        }
+        .padding(TX.Space.s12)
+        .background(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous)
+            .fill(isSelected ? TX.Colors.selectionRow : hovering ? TX.Colors.bgHover : .clear))
+        .overlay(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous)
+            .strokeBorder(isSelected ? TX.Colors.accentFill : TX.Colors.separator))
+        .onHover { hovering = $0 }
     }
 }

@@ -156,11 +156,11 @@ struct CruceSymbol: View {
     }
 
     static let darkPalette = (a: Color(nsColor: TX.Palette.paper),
-                              fragment: Color(nsColor: TX.Palette.purple300).opacity(0.70),
-                              continuous: Color(nsColor: TX.Palette.purpleX))
+                              fragment: Color(nsColor: TX.Palette.orange300).opacity(0.70),
+                              continuous: Color(nsColor: TX.Palette.orangeX))
     static let lightPalette = (a: Color(nsColor: TX.Palette.ink),
-                               fragment: Color(nsColor: TX.Palette.purple600).opacity(0.55),
-                               continuous: Color(nsColor: TX.Palette.purple600))
+                               fragment: Color(nsColor: TX.Palette.orange600).opacity(0.55),
+                               continuous: Color(nsColor: TX.Palette.orange600))
 }
 
 // MARK: - AppKit rendering (menu bar, icons)
@@ -173,7 +173,17 @@ enum CruceRenderer {
     }
 
     /// 18 × 18 pt template image: 16 pt symbol, 2 pt stroke, reduced version (spec 2.4).
-    static func menuBarImage(state: MenuBarState) -> NSImage {
+    /// The same image each time: a new one makes the menu bar draw it again.
+    private static var menuBarImages: [MenuBarState: NSImage] = [:]
+
+    @MainActor static func menuBarImage(state: MenuBarState) -> NSImage {
+        if let image = menuBarImages[state] { return image }
+        let image = drawMenuBarImage(state: state)
+        menuBarImages[state] = image
+        return image
+    }
+
+    private static func drawMenuBarImage(state: MenuBarState) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { _ in
             let symbolRect = CGRect(x: 1, y: 1, width: 16, height: 16)

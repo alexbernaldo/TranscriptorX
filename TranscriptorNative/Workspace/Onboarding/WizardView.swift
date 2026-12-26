@@ -5,20 +5,10 @@ import AppKit
 final class OnboardingState: ObservableObject {
     static let shared = OnboardingState()
 
-    enum Step: Int, CaseIterable {
-        case welcome, tools, model, ready
-        var title: String {
-            switch self {
-            case .welcome: return TXL.t("wizard.step.welcome", "Bienvenida")
-            case .tools: return TXL.t("wizard.step.tools", "Herramientas")
-            case .model: return TXL.t("wizard.step.model", "Modelo")
-            case .ready: return TXL.t("wizard.step.ready", "Listo")
-            }
-        }
-    }
+    enum Step: CaseIterable { case language, welcome, ready }
 
     @Published var isShowingWizard: Bool
-    @Published var step: Step = .welcome
+    @Published var step: Step = .language
 
     private init() {
         let completed = UserDefaults.standard.bool(forKey: "onboarding.completed")
@@ -40,227 +30,246 @@ final class OnboardingState: ObservableObject {
     }
 }
 
-/// First launch (spec 6.1) inside the main window at its initial size, sidebar hidden,
-/// centred 640 pt column, four-step indicator, buttons bottom right. Asks for no permission.
+/// First launch (spec 6.1) inside the main window: the language, the model and where to start. Asks for no
+/// permission. FFmpeg and yt-dlp are asked for when a file or a link needs them.
 struct WizardView: View {
+    @EnvironmentObject private var localization: LocalizationManager
     @ObservedObject private var state = OnboardingState.shared
-    @ObservedObject private var tools = ToolsCheck.shared
     @ObservedObject private var downloads = ModelDownloadCenter.shared
-    @State private var selectedModel = "base"
-    @State private var showTitle = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var storage = ModelStorageService.shared
+    @ObservedObject private var prefs = TaskModelPreferences.shared
+    @State private var isPreparingSample = false
+    @State private var sampleFailed = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            indicator
-                .padding(.top, TX.Space.s32)
+        VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: TX.Space.s24)
-            Group {
-                switch state.step {
-                case .welcome: welcome
-                case .tools: ToolsList(showsInstall: true)
-                case .model: modelStep
-                case .ready: ready
-                }
+            switch state.step {
+            case .language: language
+            case .welcome: welcome
+            case .ready: ready
             }
-            .frame(width: 640, alignment: .leading)
             Spacer(minLength: TX.Space.s24)
             buttons
-                .frame(width: 640)
                 .padding(.bottom, TX.Space.s32)
         }
+        .frame(maxWidth: 560)
+        .padding(.horizontal, TX.Space.s32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            tools.check()
-            if let downloaded = ModelCapabilities.catalogue.first(where: { downloads.isDownloaded($0.id) }) {
-                selectedModel = downloaded.id
-            }
-        }
-        .onKeyDown(active: true) { event in
-            if event.keyCode == 33, event.txModifiers == .command { back(); return true }   // ⌘[
-            if event.keyCode == 15, event.txModifiers == .command, state.step == .tools { tools.check(); return true } // ⌘R
-            return false
+        .onKeyDown(active: state.step != .language) { event in
+            guard event.keyCode == 33, event.txModifiers == .command else { return false }   // ⌘[
+            back()
+            return true
         }
     }
 
-    // MARK: Indicator (dot + name, current in purple.400)
+    private func back() { state.step = state.step == .ready ? .welcome : .language }
 
-    private var indicator: some View {
-        HStack(spacing: 20) {
-            ForEach(OnboardingState.Step.allCases, id: \.self) { step in
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(step == state.step ? TX.Colors.accentText : (step.rawValue < state.step.rawValue ? TX.Colors.textSecondary : TX.Colors.border))
-                        .frame(width: 6, height: 6)
-                    Text(step.title)
-                        .font(.system(size: 12, weight: step == state.step ? .semibold : .regular))
-                        .foregroundStyle(step == state.step ? TX.Colors.accentText : TX.Colors.textSecondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(step == state.step ? .isSelected : [])
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(TXL.f("wizard.step.a11y", "Paso %d de 4", state.step.rawValue + 1))
+    /// The chosen one, or what «Automático» uses.
+    private var model: ModelDescriptor? {
+        if case .model(let id) = prefs.filesAssignment { return ModelCatalog.descriptor(id: id) }
+        return prefs.automaticModel(for: .files)
     }
+
+    private var isDownloaded: Bool { model.map { storage.isDownloaded($0.id) } ?? false }
 
     // MARK: Steps
 
-    private var welcome: some View {
-        VStack(alignment: .leading, spacing: 20) {
+    private var language: some View {
+        VStack(alignment: .leading, spacing: TX.Space.s24) {
             WelcomeSymbol()
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: TX.Space.s12) {
+                Text(TXL.t("wizard.language.title", "Elige tu idioma"))
+                    .txStyle(TX.Typography.display)
+                    .foregroundStyle(TX.Colors.textPrimary)
+                Text(TXL.t("wizard.language.text", "Es el idioma de la app. Puedes cambiarlo cuando quieras en Ajustes."))
+                    .txStyle(TX.Typography.ui)
+                    .foregroundStyle(TX.Colors.textSecondary)
+            }
+            VStack(spacing: TX.Space.s8) {
+                ForEach(AppLanguage.supportedInterfaceLanguages) { choice in
+                    TXChoiceRow(isSelected: localization.appLanguage == choice, action: { localization.setLanguage(choice) }) {
+                        Text(choice.displayName).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: TX.Space.s24) {
+            VStack(alignment: .leading, spacing: TX.Space.s12) {
                 Text(TXL.t("wizard.welcome.title", "Transcribe audio y vídeo en este Mac"))
                     .txStyle(TX.Typography.display)
                     .foregroundStyle(TX.Colors.textPrimary)
-                Text(TXL.t("wizard.welcome.text", "Todo el procesamiento ocurre en tu Mac. No hay cuentas, telemetría ni analíticas. La app solo se conecta a internet cuando descargas un enlace o un modelo, y una vez por semana para buscar actualizaciones."))
+                Text(TXL.t("wizard.welcome.text", "Todo el procesamiento ocurre en tu Mac. No hay cuentas, telemetría ni analíticas. La app solo se conecta a internet cuando descargas un enlace o un modelo, y una vez al día para buscar actualizaciones."))
                     .txStyle(TX.Typography.ui)
                     .foregroundStyle(TX.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .opacity(showTitle ? 1 : 0)
-        }
-        .onAppear {
-            // The title appears between 900 and 1200 ms (spec 9.4).
-            if reduceMotion { showTitle = true } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                    withAnimation(.easeOut(duration: 0.3)) { showTitle = true }
+            TXSeparator()
+            if prefs.isSimple {
+                SimpleModelList(assignment: $prefs.filesAssignment) { model in
+                    Text(storage.isDownloaded(model.id) ? TXL.t("models.downloaded", "Descargado") : storage.downloadSize(of: model.id))
+                        .font(TX.Typography.secondary.digits).foregroundStyle(TX.Colors.textSecondary)
+                }
+            } else {
+                HStack(spacing: TX.Space.s12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(prefs.filesAssignment == .automatic
+                            ? TXL.t("wizard.model.automatic", "Modelo automático, el recomendado") : TXL.f("wizard.model.chosen", "Modelo %@", model?.displayName ?? ""))
+                            .font(TX.Typography.uiMedium)
+                            .foregroundStyle(TX.Colors.textPrimary)
+                        Text(modelNote)
+                            .font(TX.Typography.secondary.digits)
+                            .foregroundStyle(TX.Colors.textSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    Spacer(minLength: TX.Space.s12)
+                    ModelPickerView(task: .files, showsManage: false, title: TXL.t("wizard.model.other", "Elegir otro"), assignment: $prefs.filesAssignment)
                 }
             }
         }
     }
 
-    private var modelStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(TXL.t("wizard.model.title", "Elige un modelo"))
-                .txStyle(TX.Typography.sectionTitle)
-            ModelTable(defaultModel: $selectedModel, compact: true)
-                .frame(height: 280)
-            if case .downloading(let received, let total) = downloads.state(for: selectedModel) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(total > 0 ? TXL.f("wizard.model.progress", "%@ de %@", TXFormat.bytes(received), TXFormat.bytes(total)) : TXL.t("wizard.model.starting", "Iniciando la descarga…"))
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(TX.Colors.textSecondary)
-                    TXProgressLine(kind: total > 0 ? .determinate(Double(received) / Double(total)) : .indeterminate)
-                }
-            } else if case .failed(let message) = downloads.state(for: selectedModel) {
-                Text(TXL.f("model.downloadFailed.title", "No se pudo descargar %@", selectedModel) + " · " + message)
-                    .font(.system(size: 12)).foregroundStyle(TX.Colors.error)
-            }
-        }
-        .txOnChange(of: downloads.revision) { _ in
-            if downloads.isDownloaded(selectedModel), state.step == .model { advance() }
-        }
+    private var modelNote: String {
+        guard let model else { return "" }
+        let name = prefs.filesAssignment == .automatic ? TXL.f("wizard.model.uses", "Ahora usa %@.", model.displayName) + " " : ""
+        return name + (isDownloaded
+            ? TXL.t("wizard.model.present", "Ya está en este Mac.")
+            : TXL.f("wizard.model.once", "Se descarga una sola vez: %@.", storage.downloadSize(of: model.id)))
     }
 
     private var ready: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: TX.Space.s24) {
             Text(TXL.t("wizard.ready.title", "Todo listo"))
                 .txStyle(TX.Typography.display)
-            VStack(alignment: .leading, spacing: 12) {
+                .foregroundStyle(TX.Colors.textPrimary)
+            download
+            VStack(alignment: .leading, spacing: TX.Space.s12) {
                 line("tray.and.arrow.down", TXL.t("wizard.ready.drag", "Arrastra audio o vídeo a la ventana"))
                 line("keyboard", TXL.t("wizard.ready.dictation", "Activa el dictado en Ajustes y pulsa ⌃⌥Espacio en cualquier app para dictar"))
                 line("menubar.rectangle", TXL.t("wizard.ready.menubar", "Transcriptor X sigue disponible en la barra de menús"))
+            }
+            VStack(alignment: .leading, spacing: TX.Space.s8) {
+                Button(TXL.t("wizard.sample", "Probar con un audio de ejemplo")) { trySample() }
+                    .buttonStyle(TXSecondaryButtonStyle())
+                    .disabled(isPreparingSample)
+                Text(sampleFailed
+                    ? TXL.t("wizard.sample.failed", "No se pudo crear el audio de ejemplo. Prueba con un archivo tuyo.")
+                    : TXL.t("wizard.sample.note", "Una conversación de 20 s entre dos voces del sistema."))
+                    .font(TX.Typography.secondary)
+                    .foregroundStyle(sampleFailed ? TX.Colors.error : TX.Colors.textSecondary)
+            }
+        }
+    }
+
+    /// The download goes on while the person starts: what they add waits for it.
+    @ViewBuilder private var download: some View {
+        if let model {
+            switch downloads.state(for: model.id) {
+            case .downloading(let received, let total):
+                VStack(alignment: .leading, spacing: TX.Space.s8) {
+                    Text(total > 0
+                        ? TXL.f("wizard.model.progress", "Descargando %@: %@ de %@", model.displayName, TXFormat.bytes(received), TXFormat.bytes(total))
+                        : TXL.t("wizard.model.starting", "Iniciando la descarga…"))
+                        .font(TX.Typography.secondary.digits)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                    TXProgressLine(kind: total > 0 ? .determinate(Double(received) / Double(total)) : .indeterminate)
+                    Text(TXL.t("wizard.model.waits", "Puedes añadir archivos ya: empezarán cuando termine."))
+                        .font(TX.Typography.secondary)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                }
+            case .failed(let message):
+                HStack(spacing: TX.Space.s12) {
+                    Text(TXL.f("model.downloadFailed.title", "No se pudo descargar %@", model.displayName) + " · " + message)
+                        .font(TX.Typography.secondary).foregroundStyle(TX.Colors.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(TXL.t("common.retry", "Reintentar")) { downloads.download(model.id) }
+                        .buttonStyle(TXSecondaryButtonStyle(size: .small))
+                }
+            case .pending, nil:
+                EmptyView()
             }
         }
     }
 
     private func line(_ icon: String, _ text: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 15)).foregroundStyle(TX.Colors.textSecondary).frame(width: 24).accessibilityHidden(true)
-            Text(text).font(.system(size: 13)).foregroundStyle(TX.Colors.textPrimary)
+        HStack(spacing: TX.Space.s12) {
+            Image(systemName: icon).font(TX.Typography.icon).foregroundStyle(TX.Colors.textSecondary).frame(width: 24).accessibilityHidden(true)
+            Text(text).font(TX.Typography.ui).foregroundStyle(TX.Colors.textPrimary)
         }
     }
 
     // MARK: Buttons
 
     private var buttons: some View {
-        HStack(spacing: 12) {
-            if state.step == .tools {
-                Button(TXL.t("tools.recheck", "Comprobar de nuevo")) { tools.check() }
-                    .buttonStyle(TXBorderlessButtonStyle())
-                    .help(TXL.t("tools.recheck.help", "Comprobar de nuevo ⌘R"))
-            }
-            if state.step == .model {
-                Button(TXL.t("wizard.model.later", "Elegir más tarde")) { advance() }
-                    .buttonStyle(TXBorderlessButtonStyle())
-            }
+        HStack(spacing: TX.Space.s12) {
             Spacer()
-            if state.step != .welcome {
-                Button(TXL.t("common.back", "Atrás")) { back() }
-                    .buttonStyle(TXSecondaryButtonStyle(size: .large))
-                    .help(TXL.t("common.back.help", "Atrás ⌘["))
-            }
-            primaryButton
-        }
-    }
-
-    @ViewBuilder private var primaryButton: some View {
-        switch state.step {
-        case .welcome:
-            Button(TXL.t("wizard.start", "Empezar")) { advance() }
+            switch state.step {
+            case .language:
+                Button(TXL.t("common.continue", "Continuar")) {
+                    localization.setLanguage(localization.appLanguage)
+                    state.step = .welcome
+                }
                 .buttonStyle(TXPrimaryButtonStyle(size: .large))
                 .keyboardShortcut(.defaultAction)
-        case .tools:
-            if tools.onlyLinksMissing {
-                VStack(alignment: .trailing, spacing: 4) {
-                    Button(TXL.t("tools.continueWithoutLinks", "Continuar sin enlaces")) { advance() }
+            case .welcome:
+                backButton
+                if isDownloaded {
+                    Button(TXL.t("common.continue", "Continuar")) { state.step = .ready }
                         .buttonStyle(TXPrimaryButtonStyle(size: .large))
                         .keyboardShortcut(.defaultAction)
-                    Text(TXL.t("tools.continueWithoutLinks.note", "Podrás transcribir archivos. Los enlaces necesitarán yt-dlp."))
-                        .font(.system(size: 11)).foregroundStyle(TX.Colors.textSecondary)
-                }
-            } else {
-                Button(TXL.t("common.continue", "Continuar")) { advance() }
+                } else {
+                    Button(TXL.t("wizard.model.later", "Descargar más tarde")) { state.step = .ready }
+                        .buttonStyle(TXSecondaryButtonStyle(size: .large))
+                    Button(TXL.t("wizard.model.download", "Descargar y continuar")) {
+                        if let model { downloads.download(model.id) }
+                        state.step = .ready
+                    }
                     .buttonStyle(TXPrimaryButtonStyle(size: .large))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(tools.blockingMissing || tools.isChecking)
-            }
-        case .model:
-            if downloads.isDownloaded(selectedModel) {
-                Button(TXL.t("common.continue", "Continuar")) { advance() }
+                }
+            case .ready:
+                backButton
+                Button(TXL.t("wizard.finish", "Empezar a transcribir")) { state.complete() }
                     .buttonStyle(TXPrimaryButtonStyle(size: .large))
                     .keyboardShortcut(.defaultAction)
-            } else {
-                Button(TXL.t("wizard.model.download", "Descargar y continuar")) {
-                    setDefaultModel(selectedModel)
-                    downloads.download(selectedModel)
-                }
-                .buttonStyle(TXPrimaryButtonStyle(size: .large))
-                .keyboardShortcut(.defaultAction)
-                .disabled(isDownloading(selectedModel))
             }
-        case .ready:
-            Button(TXL.t("wizard.finish", "Empezar a transcribir")) { state.complete() }
-                .buttonStyle(TXPrimaryButtonStyle(size: .large))
-                .keyboardShortcut(.defaultAction)
         }
     }
 
-    private func isDownloading(_ id: String) -> Bool {
-        switch downloads.state(for: id) {
-        case .downloading, .pending: return true
-        default: return false
+    private var backButton: some View {
+        Button(TXL.t("common.back", "Atrás"), action: back)
+            .buttonStyle(TXSecondaryButtonStyle(size: .large))
+            .help(TXL.t("common.back.help", "Atrás ⌘["))
+    }
+
+    private func trySample() {
+        isPreparingSample = true
+        sampleFailed = false
+        Task {
+            defer { isPreparingSample = false }
+            do {
+                let language = TXL.locale.language.languageCode?.identifier == "es" ? "es" : "en"
+                let url = try await SampleAudio.make(language: language)
+                var settings = QuickSettingsModel.defaultSettings()
+                settings.language = language
+                settings.enableDiarization = true
+                settings.keepAudioFileInHistory = true
+                let job = JobManager.shared.enqueue(fileURL: url, fileName: TXL.t("wizard.sample.name", "Conversación de ejemplo"),
+                                                    settings: settings, userInitiated: true)
+                state.complete()
+                WorkspaceState.shared.open(job: job)
+            } catch {
+                AppLogger.shared.logError(error, context: "Sample audio failed", category: .app)
+                sampleFailed = true
+            }
         }
-    }
-
-    private func setDefaultModel(_ id: String) {
-        var settings = QuickSettingsModel.defaultSettings()
-        settings.selectedModelId = id
-        if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: "transcription_settings") }
-    }
-
-    private func advance() {
-        if state.step == .model, downloads.isDownloaded(selectedModel) { setDefaultModel(selectedModel) }
-        if let next = OnboardingState.Step(rawValue: state.step.rawValue + 1) { state.step = next }
-    }
-
-    private func back() {
-        if let previous = OnboardingState.Step(rawValue: state.step.rawValue - 1) { state.step = previous }
     }
 }
 
-// MARK: - Tools list (wizard step 2 and Diagnóstico)
+// MARK: - Tools list (Diagnóstico)
 
 struct ToolsList: View {
     var showsInstall: Bool
@@ -275,10 +284,12 @@ struct ToolsList: View {
             }
             if installer.isInstalling {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(installer.currentInstallStep).font(.system(size: 12)).foregroundStyle(TX.Colors.textSecondary)
-                    TXProgressLine(kind: .determinate(installer.installProgress))
+                    Text(TXL.t("tools.installing", "Instalando FFmpeg…")).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
+                    TXProgressLine(kind: .indeterminate)
                 }
                 .padding(.top, 12)
+            } else if let failure = installer.failure {
+                Text(failure).font(TX.Typography.secondary).foregroundStyle(TX.Colors.error).padding(.top, 12)
             }
         }
     }
@@ -287,35 +298,35 @@ struct ToolsList: View {
         HStack(spacing: 12) {
             statusIcon(tool).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tool.name).font(.system(size: 13, weight: .medium)).foregroundStyle(TX.Colors.textPrimary)
-                Text(tool.purpose).font(.system(size: 12)).foregroundStyle(TX.Colors.textSecondary)
+                Text(tool.name).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
+                Text(tool.purpose).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
             }
             Spacer()
             switch tools.status(tool) {
             case .found(let version):
                 Text(version ?? TXL.t("tools.found", "Encontrado"))
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(TX.Typography.technical)
                     .foregroundStyle(TX.Colors.textSecondary)
                     .lineLimit(1)
             case .missing:
-                Text(TXL.t("tools.notFound", "No encontrado")).font(.system(size: 12)).foregroundStyle(TX.Colors.textSecondary)
+                Text(TXL.t("tools.notFound", "No encontrado")).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                 CopyCommandButton(command: tool.installCommand)
                 if tool == .homebrew {
                     Link(TXL.t("tools.brew.instructions", "Ver instrucciones en brew.sh"), destination: URL(string: "https://brew.sh")!)
-                        .font(.system(size: 12))
+                        .font(TX.Typography.secondary)
                 }
                 if showsInstall, tool.canInstallInApp {
                     Button(TXL.t("tools.install", "Instalar")) {
-                        Task { await installer.installMissing(); tools.check() }
+                        Task { await installer.installFFmpeg(); tools.check() }
                     }
                     .buttonStyle(TXBorderlessButtonStyle())
                     .disabled(installer.isInstalling)
-                    .help(TXL.t("tools.install.help", "Instala las herramientas que faltan desde la app"))
+                    .help(TXL.t("tools.install.help", "Instala FFmpeg con Homebrew, desde la app"))
                 }
             case .checking:
                 EmptyView()
             case .failed(let details):
-                Text(TXL.t("tools.error", "Error al comprobar")).font(.system(size: 12)).foregroundStyle(TX.Colors.error)
+                Text(TXL.t("tools.error", "Error al comprobar")).font(TX.Typography.secondary).foregroundStyle(TX.Colors.error)
                     .help(details)
             }
         }
@@ -339,7 +350,6 @@ struct DiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var tools = ToolsCheck.shared
     @ObservedObject private var jobs = JobManager.shared
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -349,20 +359,16 @@ struct DiagnosticsSheet: View {
             TXSeparator()
             VStack(alignment: .leading, spacing: 6) {
                 info(TXL.t("diagnostics.cli", "Herramienta tx"), CLIInstall.isInstalled ? TXFormat.displayPath(CLIInstall.path) : TXL.t("cli.notInstalled", "No instalada"))
-                info(TXL.t("diagnostics.model", "Modelo en memoria"), jobs.modelInUse ?? TXL.t("diagnostics.noModel", "Ninguno"))
-                info("macOS", ProcessInfo.processInfo.operatingSystemVersionString)
+                info(TXL.t("diagnostics.model", "Modelo en memoria"), jobs.modelInUse.map { ModelCatalog.formattedName(for: $0, showTechnical: true) } ?? TXL.t("diagnostics.noModel", "Ninguno"))
+                info("macOS", AppLogger.macOSVersion)
             }
             HStack {
                 Button(TXL.t("tools.recheck", "Comprobar de nuevo")) { tools.check() }
                     .buttonStyle(TXBorderlessButtonStyle())
                     .keyboardShortcut("r")
                 Spacer()
-                Button(copied ? TXL.t("common.copied", "Copiado") : TXL.t("diagnostics.copy", "Copiar informe")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(tools.report(), forType: .string)
-                    copied = true
-                }
-                .buttonStyle(TXSecondaryButtonStyle())
+                CopyButton(title: TXL.t("diagnostics.copy", "Copiar informe")) { tools.report() }
+                    .buttonStyle(TXSecondaryButtonStyle())
                 Button(TXL.t("common.done", "Hecho")) { dismiss() }
                     .buttonStyle(TXPrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
@@ -375,9 +381,9 @@ struct DiagnosticsSheet: View {
 
     private func info(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).font(.system(size: 12)).foregroundStyle(TX.Colors.textSecondary)
+            Text(label).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
             Spacer()
-            Text(value).font(.system(size: 12, design: .monospaced)).foregroundStyle(TX.Colors.textPrimary).lineLimit(1).truncationMode(.middle)
+            Text(value).font(TX.Typography.technical).foregroundStyle(TX.Colors.textPrimary).lineLimit(1).truncationMode(.middle)
         }
     }
 }
@@ -392,7 +398,7 @@ struct AccessibilityPermissionSheet: View {
             Text(TXL.t("ax.title", "Permiso para pegar"))
                 .txStyle(TX.Typography.sectionTitle)
             Text(TXL.t("ax.text", "Para pegar lo que dictas en otras apps, macOS necesita que actives Transcriptor X en Accesibilidad."))
-                .font(.system(size: 13))
+                .font(TX.Typography.ui)
                 .foregroundStyle(TX.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {

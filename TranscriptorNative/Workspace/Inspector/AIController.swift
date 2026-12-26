@@ -2,12 +2,13 @@ import SwiftUI
 
 /// Local AI for the open document (spec 6.18): provider and model choice, availability,
 /// title/summary/tags and chat. Everything runs on this Mac (Ollama and LM Studio on localhost,
-/// Apple Foundation Models on device). Results are kept only through the document editor.
+/// Apple Foundation Models on device), except the models of the cloud of Ollama, which need a permission.
+/// Results are kept only through the document editor.
 @MainActor
 final class AIController: ObservableObject {
     static let shared = AIController()
 
-    enum AITask: String { case title, summary, tags }
+    enum AITask: String { case title, summary, tags, notes }
 
     enum Availability: Equatable {
         case checking
@@ -23,20 +24,22 @@ final class AIController: ObservableObject {
         var incomplete = false
     }
 
-    @AppStorage("ai.provider") var providerRaw: String = AIProviderKind.ollama.rawValue {
+    /// The model of Apple when this Mac has it, until the user chooses.
+    @AppStorage("ai.provider") var providerRaw: String = (AppleFoundationClient.isReady ? AIProviderKind.appleFoundation : .ollama).rawValue {
         willSet { objectWillChange.send() }
     }
     @AppStorage("ai.model.ollama") var ollamaModel: String = ""
     @AppStorage("ai.model.lmstudio") var lmStudioModel: String = ""
 
     @Published private(set) var availability: Availability = .checking
-    @Published private(set) var models: [String] = []
+    @Published private(set) var models: [AIModel] = []
     @Published private(set) var running: [UUID: AITask] = [:]
     @Published private(set) var titleSuggestion: [UUID: String] = [:]
     @Published private(set) var tagSuggestion: [UUID: [String]] = [:]
     @Published private(set) var failures: [UUID: [AITask: String]] = [:]
     @Published private(set) var chats: [UUID: [ChatMessage]] = [:]
     @Published private(set) var chatRunning: Set<UUID> = []
+    @Published private(set) var notesProgress: [UUID: Double] = [:]
 
     private var tasks: [String: Task<Void, Never>] = [:]
 
@@ -64,6 +67,31 @@ final class AIController: ObservableObject {
 
     var providerName: String { Self.name(provider) }
 
+    // MARK: Where it works
+
+    var place: ProcessingPlace { models.first { $0.name == selectedModel }?.place ?? .thisMac }
+
+    /// The model works in the cloud and the user has not allowed it yet.
+    var needsPermission: Bool { !place.isThisMac && !CloudPermission.isAllowed(selectedModel ?? "") }
+
+    var isReady: Bool { availability == .available && !needsPermission }
+
+    /// The one that the user chose, when it can be used now.
+    func readyClient() async -> (any LocalLLMClient)? {
+        await AISummaryService.shared.client(for: provider, model: selectedModel)
+    }
+
+    func setCloudAllowed(_ isAllowed: Bool) {
+        guard let selectedModel else { return }
+        CloudPermission.set(selectedModel, isAllowed: isAllowed)
+        objectWillChange.send()
+    }
+
+    /// The model of Apple does not know the language of the document.
+    func doesNotKnow(_ language: String) -> Bool {
+        provider == .appleFoundation && availability == .available && !AppleFoundationClient.knows(language)
+    }
+
     static func name(_ kind: AIProviderKind) -> String {
         switch kind {
         case .ollama: return "Ollama"
@@ -90,8 +118,10 @@ final class AIController: ObservableObject {
             }
             let list = await AISummaryService.shared.availableModels(for: provider)
             models = list
-            if let current = selectedModel, !list.isEmpty, !list.contains(current) { setModel(list.first!) }
-            if selectedModel == nil, let first = list.first, provider != .appleFoundation { setModel(first) }
+            // One of the cloud is only used when the user chooses it.
+            let first = list.first { $0.place.isThisMac }?.name
+            if let current = selectedModel, !list.isEmpty, !list.contains(where: { $0.name == current }) { setModel(first ?? "") }
+            if selectedModel == nil, let first, provider != .appleFoundation { setModel(first) }
             let client = await AISummaryService.shared.client(for: provider, model: selectedModel)
             if client != nil {
                 if provider == .lmstudio && list.isEmpty {
@@ -124,7 +154,8 @@ final class AIController: ObservableObject {
     func run(_ task: AITask, editor: DocumentEditor) {
         let id = editor.id
         let transcript = editor.document.text
-        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // Without permission, the tab explains it.
+        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !needsPermission else { return }
         cancel(task, document: id)
         running[id] = task
         failures[id]?[task] = nil
@@ -151,6 +182,8 @@ final class AIController: ObservableObject {
                     editor?.storeAIResult(title: clean)
                 case .summary:
                     editor?.storeAIResult(summary: text)
+                case .notes:
+                    break
                 case .tags:
                     self?.tagSuggestion[id] = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 }
@@ -160,6 +193,38 @@ final class AIController: ObservableObject {
                 if !Task.isCancelled {
                     self?.failures[id, default: [:]][task] = error.localizedDescription
                 }
+            }
+        }
+    }
+
+    func takeNotes(_ template: NotesTemplate, editor: DocumentEditor) {
+        guard !needsPermission else { return }
+        let id = editor.id, document = editor.document, provider = self.provider
+        cancel(.notes, document: id)
+        running[id] = .notes
+        notesProgress[id] = 0
+        failures[id]?[.notes] = nil
+        let key = "\(id)-\(AITask.notes.rawValue)"
+        tasks[key] = Task { [weak self, weak editor] in
+            defer {
+                if self?.running[id] == .notes { self?.running[id] = nil }
+                self?.tasks[key] = nil
+            }
+            guard let client = await self?.readyClient() else {
+                self?.failures[id, default: [:]][.notes] = TXL.f("ai.failed.unavailable", "%@ no está disponible", Self.name(provider))
+                self?.check()
+                return
+            }
+            do {
+                let notes = try await NotesWriter(client: client, template: template).write(document, own: document.ownNotes) { progress in
+                    Task { @MainActor in self?.notesProgress[id] = progress }
+                }
+                try Task.checkCancellation()
+                editor?.storeNotes(notes)
+            } catch is CancellationError {
+                // Stopped by the user.
+            } catch {
+                if !Task.isCancelled { self?.failures[id, default: [:]][.notes] = error.localizedDescription }
             }
         }
     }
@@ -178,12 +243,12 @@ final class AIController: ObservableObject {
     func send(_ question: String, editor: DocumentEditor) {
         let id = editor.id
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !chatRunning.contains(id) else { return }
+        guard !trimmed.isEmpty, !chatRunning.contains(id), !needsPermission else { return }
         let author = selectedModel.map { "\(providerName) · \($0)" } ?? providerName
         chats[id, default: []].append(ChatMessage(fromUser: true, author: TXL.t("ai.chat.you", "Tú"), text: trimmed))
         chats[id, default: []].append(ChatMessage(fromUser: false, author: author, text: ""))
         chatRunning.insert(id)
-        let transcript = String(editor.document.text.prefix(20000))
+        let document = editor.document
         let history = chats[id, default: []].dropLast().suffix(8).map { ($0.fromUser ? "User: " : "Assistant: ") + $0.text }.joined(separator: "\n")
         let provider = self.provider, model = selectedModel
         let key = "\(id)-chat"
@@ -194,8 +259,9 @@ final class AIController: ObservableObject {
                 return
             }
             do {
+                let transcript = Self.transcript(of: document, about: trimmed, limit: client.maximumText * 4 / 5)
                 let answer = try await client.chat(
-                    system: "You answer questions about a transcript. Use only its content. Answer in the user's language, concisely.\n\nTranscript:\n\(transcript)",
+                    system: "You answer questions about a transcript. Use only its content. Answer in the user's language, concisely, without emoji.\n\nTranscript:\n\(transcript)",
                     user: history, temperature: 0.3)
                 try Task.checkCancellation()
                 self?.finishChat(id, text: answer, incomplete: false)
@@ -203,6 +269,15 @@ final class AIController: ObservableObject {
                 self?.finishChat(id, text: self?.chats[id]?.last?.text ?? "", incomplete: true)
             }
         }
+    }
+
+    /// The whole text or, when it is too long, the parts that the question is about.
+    static func transcript(of document: Transcription, about question: String, limit: Int) -> String {
+        guard document.text.count > limit else { return document.text }
+        let passages = Passage.all(of: document)
+        let best = PassageRanking.best(max(1, limit / 800), for: question, vector: nil, in: passages)
+        let chosen = best.isEmpty ? passages : best.sorted { $0.time < $1.time }
+        return String(chosen.map(\.text).joined(separator: "\n…\n").prefix(limit))
     }
 
     func stopChat(_ id: UUID) {

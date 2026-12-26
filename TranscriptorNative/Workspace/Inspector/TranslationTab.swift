@@ -20,14 +20,10 @@ struct TranslationTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 row(TXL.t("translation.source", "Origen")) {
-                    Picker("", selection: $source) {
-                        ForEach(TranscriptionLanguages.codes.filter { $0 != "auto" }, id: \.self) { code in
-                            Text(code == editor.document.language
-                                 ? TXL.f("translation.detected", "%@ (detectado)", TXFormat.languageName(code))
-                                 : TXFormat.languageName(code)).tag(code)
-                        }
-                    }
-                    .labelsHidden()
+                    SpokenLanguagePicker(
+                        selection: $source, extras: [],
+                        title: source == editor.document.language
+                            ? TXL.f("translation.detected", "%@ (detectado)", TXFormat.languageName(source)) : nil)
                 }
                 row(TXL.t("translation.engine", "Motor")) {
                     Picker("", selection: $engine) {
@@ -51,13 +47,15 @@ struct TranslationTab: View {
                     .disabled(engine == .whisper)
                 }
                 actionArea
-                if let langs = editor.document.fullTextTranslations?.keys.sorted(), !langs.isEmpty {
+                ProcessingLine(work: .translation, place: engine == .llm ? ai.place : .thisMac)
+                let langs = editor.document.translationLanguages
+                if !langs.isEmpty {
                     TXSeparator()
                     Text(TXL.f("translation.available", "Traducciones guardadas: %@", langs.map { TXFormat.languageName($0) }.joined(separator: ", ")))
-                        .font(.system(size: 12))
+                        .font(TX.Typography.secondary)
                         .foregroundStyle(TX.Colors.textSecondary)
-                    Text(TXL.t("translation.showHint", "Elige la versión en la cabecera del documento."))
-                        .font(.system(size: 11))
+                    Text(TXL.t("translation.view_hint", "Elige Original, la traducción o Ambos en la cabecera del documento."))
+                        .font(TX.Typography.secondary)
                         .foregroundStyle(TX.Colors.textSecondary)
                 }
             }
@@ -65,20 +63,30 @@ struct TranslationTab: View {
         }
         .onAppear {
             source = editor.document.language == "auto" ? "es" : editor.document.language
+            target = Self.target(for: source)
             if !engine.isSupportedOnThisMac { engine = .llm }
             refreshAppleStatus()
         }
-        .txOnChange(of: source) { _ in refreshAppleStatus() }
+        .txOnChange(of: source) { new in
+            if engine != .whisper, target == new { target = Self.target(for: new) }
+            refreshAppleStatus()
+        }
         .txOnChange(of: engine) { e in
             if e == .whisper { target = "en" }
             refreshAppleStatus()
         }
     }
 
+    /// The language of the app, or the other one when the document is already in it.
+    static func target(for source: String) -> String {
+        guard source.hasPrefix(TXL.languageCode) else { return TXL.languageCode }
+        return TXL.isSpanish ? "en" : "es"
+    }
+
     private var targets: [String] {
         switch engine {
         case .whisper: return ["en"]
-        default: return TranscriptionLanguages.codes.filter { $0 != "auto" && $0 != source }
+        default: return SpokenLanguages.common.filter { $0 != source }
         }
     }
 
@@ -99,7 +107,12 @@ struct TranslationTab: View {
         case .llm:
             switch ai.availability {
             case .unavailable(let reason): note(reason, warning: true)
-            default: note(TXL.f("translation.llm.note", "Usa %@ (pestaña IA). La calidad depende del modelo local.", ai.providerName))
+            default:
+                note(TXL.f("translation.llm.note", "Usa %@ (pestaña IA). La calidad depende del modelo.", ai.providerName))
+                if ai.doesNotKnow(source) || ai.doesNotKnow(target) {
+                    note(TXL.f("translation.llm.unknown", "%@ no conoce uno de los dos idiomas.", ai.providerName), warning: true)
+                }
+                CloudPermissionNotice()
             }
         }
     }
@@ -110,7 +123,7 @@ struct TranslationTab: View {
                 Text(progress.total > 0
                      ? TXL.f("translation.progress", "Traduciendo · %d de %d segmentos", progress.done, progress.total)
                      : TXL.t("translation.progress.indeterminate", "Traduciendo…"))
-                    .font(.system(size: 12).monospacedDigit())
+                    .font(TX.Typography.secondary.digits)
                     .foregroundStyle(TX.Colors.textSecondary)
                 TXProgressLine(kind: progress.total > 0 ? .determinate(Double(progress.done) / Double(progress.total)) : .indeterminate)
                 Button(TXL.t("ai.stop", "Detener")) { controller.cancel(id) }
@@ -120,7 +133,7 @@ struct TranslationTab: View {
             if let error = controller.errors[id] {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(TX.Colors.error).accessibilityHidden(true)
-                    Text(error).font(.system(size: 12)).foregroundStyle(TX.Colors.textPrimary).fixedSize(horizontal: false, vertical: true)
+                    Text(error).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
@@ -139,7 +152,7 @@ struct TranslationTab: View {
         switch engine {
         case .apple: return TranslationController.Engine.apple.isSupportedOnThisMac && appleStatus[target] != .unsupported
         case .whisper: return editor.document.sourceURL?.isFileURL == true && FileManager.default.fileExists(atPath: editor.document.sourceURL!.path)
-        case .llm: return ai.availability == .available
+        case .llm: return ai.isReady
         }
     }
 
@@ -166,14 +179,14 @@ struct TranslationTab: View {
 
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(TX.Colors.textSecondary)
+            Text(label).font(TX.Typography.meta).foregroundStyle(TX.Colors.textSecondary)
             content()
         }
     }
 
     private func note(_ text: String, warning: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: 11))
+            .font(TX.Typography.secondary)
             .foregroundStyle(warning ? TX.Colors.warning : TX.Colors.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -191,7 +204,7 @@ final class TranslationController: ObservableObject {
             switch self {
             case .apple: return "Apple Translation"
             case .whisper: return "whisper"
-            case .llm: return TXL.t("translation.engine.llm", "LLM local")
+            case .llm: return TXL.t("translation.engine.llm", "IA")
             }
         }
         var isSupportedOnThisMac: Bool {
@@ -211,6 +224,7 @@ final class TranslationController: ObservableObject {
         let source: String
         let target: String
         let texts: [String]
+        let ids: [UUID]
         static func == (a: Self, b: Self) -> Bool { a.id == b.id }
     }
 
@@ -230,6 +244,41 @@ final class TranslationController: ObservableObject {
             }
         }
         return .unsupported
+    }
+
+    static func parseNumberedLines(_ answer: String, expected: Int) -> [String]? {
+        guard expected > 0 else { return [] }
+        var parsed: [Int: String] = [:]
+        let lines = answer.components(separatedBy: .newlines)
+        for rawLine in lines {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("//") {
+                continue
+            }
+            let digits = line.prefix(while: { $0.isNumber })
+            guard !digits.isEmpty, let num = Int(digits) else {
+                continue
+            }
+            let remainder = line.dropFirst(digits.count)
+            if remainder.hasPrefix("|") {
+                let text = remainder.dropFirst().trimmingCharacters(in: .whitespaces)
+                if parsed[num] == nil {
+                    parsed[num] = text
+                }
+            } else if remainder.hasPrefix(".") {
+                let text = remainder.dropFirst().trimmingCharacters(in: .whitespaces)
+                if parsed[num] == nil {
+                    parsed[num] = text
+                }
+            }
+        }
+        var result: [String] = []
+        result.reserveCapacity(expected)
+        for i in 1...expected {
+            guard let text = parsed[i] else { return nil }
+            result.append(text)
+        }
+        return result
     }
 
     func cancel(_ id: UUID) {
@@ -256,8 +305,49 @@ final class TranslationController: ObservableObject {
     // Local LLM: chunks of segments, one per line, progress counted in segments.
     func startLLM(editor: DocumentEditor, segments: [TranscriptionSegment], target: String) {
         let id = editor.id
-        let texts = segments.isEmpty ? [editor.document.text] : segments.map(\.text)
-        progress[id] = Progress(done: 0, total: segments.isEmpty ? 0 : texts.count)
+        if segments.isEmpty {
+            let texts = [editor.document.text]
+            progress[id] = Progress(done: 0, total: 0)
+            errors[id] = nil
+            let provider = AIController.shared.provider, model = AIController.shared.selectedModel
+            tasks[id] = Task { [weak self, weak editor] in
+                guard let client = await AISummaryService.shared.client(for: provider, model: model) else {
+                    self?.fail(id, TXL.f("ai.failed.unavailable", "%@ no está disponible", AIController.name(provider)))
+                    return
+                }
+                let languageName = Locale(identifier: "en").localizedString(forLanguageCode: target) ?? target
+                var output: [String] = []
+                var index = 0
+                do {
+                    while index < texts.count {
+                        try Task.checkCancellation()
+                        var chunk: [String] = []
+                        var size = 0
+                        while index < texts.count, size + texts[index].count < 3000 || chunk.isEmpty {
+                            chunk.append(texts[index].replacingOccurrences(of: "\n", with: " "))
+                            size += texts[index].count
+                            index += 1
+                        }
+                        let answer = try await client.chat(
+                            system: "You translate transcripts. Translate each input line to \(languageName). Output exactly one line per input line, same order, no numbering, no notes.",
+                            user: chunk.joined(separator: "\n"), temperature: 0)
+                        output.append(answer.trimmingCharacters(in: .whitespacesAndNewlines))
+                        self?.progress[id]?.done = index
+                    }
+                    editor?.storeTranslation(output.joined(separator: "\n"), language: target)
+                    self?.progress[id] = nil
+                    WorkspaceState.shared.showToast(ToastItem(icon: .success, text: TXL.t("translation.ready", "Traducción lista")))
+                } catch is CancellationError {
+                    self?.progress[id] = nil
+                } catch {
+                    self?.fail(id, error.localizedDescription)
+                }
+            }
+            return
+        }
+
+        let items: [(id: UUID, text: String)] = segments.map { ($0.id, $0.text) }
+        progress[id] = Progress(done: 0, total: items.count)
         errors[id] = nil
         let provider = AIController.shared.provider, model = AIController.shared.selectedModel
         tasks[id] = Task { [weak self, weak editor] in
@@ -266,25 +356,65 @@ final class TranslationController: ObservableObject {
                 return
             }
             let languageName = Locale(identifier: "en").localizedString(forLanguageCode: target) ?? target
-            var output: [String] = []
-            var index = 0
+            var translatedById: [UUID: String] = [:]
+            var itemIndex = 0
             do {
-                while index < texts.count {
+                while itemIndex < items.count {
                     try Task.checkCancellation()
-                    var chunk: [String] = []
+                    var chunk: [(id: UUID, text: String)] = []
                     var size = 0
-                    while index < texts.count, size + texts[index].count < 3000 || chunk.isEmpty {
-                        chunk.append(texts[index].replacingOccurrences(of: "\n", with: " "))
-                        size += texts[index].count
-                        index += 1
+                    while itemIndex < items.count, size + items[itemIndex].text.count < 3000 || chunk.isEmpty {
+                        chunk.append(items[itemIndex])
+                        size += items[itemIndex].text.count
+                        itemIndex += 1
                     }
+
+                    let userPrompt = chunk.enumerated().map { i, item in
+                        "\(i + 1)|\(item.text.replacingOccurrences(of: "\n", with: " "))"
+                    }.joined(separator: "\n")
+                    let systemPrompt = "Translate each numbered line to \(languageName). Output exactly one line per input line as N|translation, same numbers, no notes."
+
                     let answer = try await client.chat(
-                        system: "You translate transcripts. Translate each input line to \(languageName). Output exactly one line per input line, same order, no numbering, no notes.",
-                        user: chunk.joined(separator: "\n"), temperature: 0)
-                    output.append(answer.trimmingCharacters(in: .whitespacesAndNewlines))
-                    self?.progress[id]?.done = index
+                        system: systemPrompt,
+                        user: userPrompt,
+                        temperature: 0
+                    )
+                    var parsed = Self.parseNumberedLines(answer, expected: chunk.count)
+                    if parsed == nil {
+                        try Task.checkCancellation()
+                        let retryAnswer = try await client.chat(
+                            system: systemPrompt,
+                            user: userPrompt,
+                            temperature: 0
+                        )
+                        parsed = Self.parseNumberedLines(retryAnswer, expected: chunk.count)
+                    }
+
+                    if let parsed = parsed {
+                        for (i, text) in parsed.enumerated() {
+                            translatedById[chunk[i].id] = text
+                        }
+                    } else {
+                        for item in chunk {
+                            try Task.checkCancellation()
+                            do {
+                                let single = try await client.chat(
+                                    system: "You translate transcripts. Output only the translation, no notes.",
+                                    user: "Translate to \(languageName):\n\n\(item.text)",
+                                    temperature: 0.0
+                                )
+                                translatedById[item.id] = single.trimmingCharacters(in: .whitespacesAndNewlines)
+                            } catch is CancellationError {
+                                throw CancellationError()
+                            } catch {
+                                AppLogger.shared.log("Failed to translate segment \(item.id): \(error)", level: .warning, category: .general)
+                            }
+                        }
+                    }
+
+                    self?.progress[id]?.done = itemIndex
                 }
-                editor?.storeTranslation(output.joined(separator: "\n"), language: target)
+                editor?.storeSegmentTranslations(translatedById, language: target)
                 self?.progress[id] = nil
                 WorkspaceState.shared.showToast(ToastItem(icon: .success, text: TXL.t("translation.ready", "Traducción lista")))
             } catch is CancellationError {
@@ -297,17 +427,33 @@ final class TranslationController: ObservableObject {
 
     // Apple Translation: the session only exists inside `.translationTask`; the driver view runs it.
     func requestApple(editor: DocumentEditor, segments: [TranscriptionSegment], source: String, target: String) {
-        let texts = segments.isEmpty ? [editor.document.text] : segments.map(\.text)
+        let texts: [String]
+        let ids: [UUID]
+        if segments.isEmpty {
+            texts = [editor.document.text]
+            ids = []
+        } else {
+            texts = segments.map(\.text)
+            ids = segments.map(\.id)
+        }
         appleEditor = editor
         progress[editor.id] = Progress(done: 0, total: segments.isEmpty ? 0 : texts.count)
         errors[editor.id] = nil
-        appleRequest = AppleRequest(documentId: editor.id, source: source, target: target, texts: texts)
+        appleRequest = AppleRequest(documentId: editor.id, source: source, target: target, texts: texts, ids: ids)
     }
 
     func appleProgress(_ id: UUID, done: Int) { progress[id]?.done = done }
 
     func appleFinished(_ request: AppleRequest, output: [String]) {
-        appleEditor?.storeTranslation(output.joined(separator: "\n"), language: request.target)
+        if !request.ids.isEmpty && request.ids.count == output.count {
+            var byId: [UUID: String] = [:]
+            for (id, text) in zip(request.ids, output) {
+                byId[id] = text
+            }
+            appleEditor?.storeSegmentTranslations(byId, language: request.target)
+        } else {
+            appleEditor?.storeTranslation(output.joined(separator: "\n"), language: request.target)
+        }
         progress[request.documentId] = nil
         appleRequest = nil
         WorkspaceState.shared.showToast(ToastItem(icon: .success, text: TXL.t("translation.ready", "Traducción lista")))

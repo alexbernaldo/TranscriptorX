@@ -26,4 +26,4 @@ Closes #
 ## Licencia
 
 Confirmo que esta contribución se publica bajo la
-**PolyForm Noncommercial 1.0.0** y que no la uso con fines comerciales.
+**Apache License 2.0**.

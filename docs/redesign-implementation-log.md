@@ -389,9 +389,6 @@ Para la vista de trabajo se enlazaron (symlink, solo lectura) `whisper-cli` y `g
 - **Diagnóstico:**
   - La opción no funcionaba porque dependía de tinydiarize (`-tdrz`), que solo actúa con modelos «tdrz». El catálogo no ofrece ninguno.
   - Además, el análisis de las marcas de turno solo incrementaba el número de hablante y nunca volvía a uno anterior.
-- **Modelos:**
-  - Solo modelos abiertos en Core ML.
-  - Con licencias que permiten incluirlos.
 - **Implementación** (decisión del usuario: FluidAudio con macOS 14):
   - **Motor:**
     - Paquete **FluidAudio 0.17.7** (Apache 2.0), con su pipeline offline: pyannote community-1, WeSpeaker y VBx en Core ML.

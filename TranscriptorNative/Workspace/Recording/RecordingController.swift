@@ -20,11 +20,22 @@ final class RecordingController: ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var phase: Phase = .idle
+    @Published var phase: Phase = .idle
     @Published private(set) var lastJobId: UUID?
     /// Settings used for the transcription of the recording (popover compact row).
     @Published var presetId: String = UserDefaults.standard.string(forKey: "recording.preset") ?? QuickSettingsModel.defaultPresetId {
         didSet { UserDefaults.standard.set(presetId, forKey: "recording.preset") }
+    }
+
+    /// What the user writes while it records. It is saved as it is written, in case the app closes.
+    @Published var notes: String = UserDefaults.standard.string(forKey: "recording.notes") ?? "" {
+        didSet { UserDefaults.standard.set(notes, forKey: "recording.notes") }
+    }
+
+    /// The notes, for the document of the recording.
+    func takeNotes() -> String? {
+        defer { notes = "" }
+        return notes.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
     }
 
     let recorder = SystemAudioRecorder.shared
@@ -39,17 +50,13 @@ final class RecordingController: ObservableObject {
     var isRecording: Bool { phase == .recording }
     var isActive: Bool { phase == .recording || phase == .starting || phase == .processing }
     var elapsed: TimeInterval { recorder.recordingDuration }
-    var usesMicrophone: Bool { recorder.selectedSource == .microphone }
+    var usesMicrophone: Bool { recorder.selectedSource != .system }
+    var sourceTitle: String { recorder.selectedSource.displayName }
 
     private init() {
         recorder.$recordingState
             .receive(on: RunLoop.main)
             .sink { [weak self] state in self?.recorderStateChanged(state) }
-            .store(in: &cancellables)
-        // Forward recorder changes (level, time) to views observing this controller.
-        recorder.objectWillChange
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
     }
 
@@ -80,6 +87,12 @@ final class RecordingController: ObservableObject {
         case .system:
             if CGPreflightScreenCaptureAccess() { return .granted }
             return UserDefaults.standard.bool(forKey: "recording.screenPermissionAsked") ? .denied : .notDetermined
+        case .meeting:
+            let mic = permissionState(for: .microphone)
+            let sys = permissionState(for: .system)
+            if mic == .denied || sys == .denied { return .denied }
+            if mic == .granted && sys == .granted { return .granted }
+            return .notDetermined
         }
     }
 
@@ -87,7 +100,7 @@ final class RecordingController: ObservableObject {
     func requestPermission(for source: SystemAudioRecorder.AudioSource) async {
         let previous = recorder.selectedSource
         recorder.selectedSource = source
-        if source == .system { UserDefaults.standard.set(true, forKey: "recording.screenPermissionAsked") }
+        if source == .system || source == .meeting { UserDefaults.standard.set(true, forKey: "recording.screenPermissionAsked") }
         await recorder.requestPermission()
         recorder.selectedSource = previous
         recorder.refreshPermissionStatusPassively()
@@ -95,7 +108,19 @@ final class RecordingController: ObservableObject {
     }
 
     func openPrivacySettings(for source: SystemAudioRecorder.AudioSource) {
-        let anchor = source == .microphone ? "Privacy_Microphone" : "Privacy_ScreenCapture"
+        let anchor: String
+        switch source {
+        case .microphone:
+            anchor = "Privacy_Microphone"
+        case .system:
+            anchor = "Privacy_ScreenCapture"
+        case .meeting:
+            if recorder.microphoneAuthorization != .authorized {
+                anchor = "Privacy_Microphone"
+            } else {
+                anchor = "Privacy_ScreenCapture"
+            }
+        }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
             NSWorkspace.shared.open(url)
         }
@@ -108,7 +133,10 @@ final class RecordingController: ObservableObject {
         WorkspaceState.shared.showRecordPopover = false
         isConfigured = true
         phase = .starting
-        if recorder.selectedSource == .system { UserDefaults.standard.set(true, forKey: "recording.screenPermissionAsked") }
+        notes = ""
+        if recorder.selectedSource == .system || recorder.selectedSource == .meeting {
+            UserDefaults.standard.set(true, forKey: "recording.screenPermissionAsked")
+        }
         Task {
             await recorder.startRecording()
             if recorder.isRecording {
@@ -136,9 +164,10 @@ final class RecordingController: ObservableObject {
                 var settings = QuickSettingsModel.settings(forPreset: presetId)
                 // Sin preset, la grabación usa su propio modelo (Ajustes › Modelos › Grabación).
                 if !QuickSettingsModel.presetIds.contains(presetId),
-                   case .model(let id) = TaskModelPreferences.shared.recordingAssignment {
+                   case .model(let id) = TaskModelPreferences.shared.assignment(for: .recording) {
                     settings.selectedModelId = id
                 }
+                settings.notes = takeNotes()
                 let name = TXL.f("recording.fileName", "Grabación %@", TXFormat.longDateTime(Date()))
                 let id = JobManager.shared.enqueue(
                     fileURL: url, fileName: name, fileDuration: recorder.recordingDuration,

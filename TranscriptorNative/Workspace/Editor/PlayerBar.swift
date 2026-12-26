@@ -5,7 +5,6 @@ struct PlayerBar: View {
     @ObservedObject var editor: DocumentEditor
     @ObservedObject private var playback = PlaybackController.shared
     @Environment(\.isCompactHeight) private var compact
-    @Environment(\.workAreaWidth) private var width
 
     private var available: Bool { playback.hasMedia }
 
@@ -15,12 +14,12 @@ struct PlayerBar: View {
             HStack(spacing: 12) {
                 Button { togglePlay() } label: {
                     Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(available ? TX.Colors.purple600 : TX.Colors.purple600.opacity(0.5)))
+                        .font(TX.Typography.uiSemibold)
+                        .contentTransition(.symbolEffect(.replace))
+                        // The triangle looks centred only when it is moved.
+                        .offset(x: playback.isPlaying ? 0 : 1)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlayButtonStyle())
                 .disabled(!available)
                 .help(playback.isPlaying ? TXL.t("player.pause.help", "Pausar (Espacio)") : TXL.t("player.play.help", "Reproducir (Espacio)"))
                 .accessibilityLabel(playback.isPlaying ? TXL.t("player.pause", "Pausar") : TXL.t("player.play", "Reproducir"))
@@ -37,13 +36,9 @@ struct PlayerBar: View {
                     .accessibilityLabel(TXL.t("player.forward", "Avanzar 5 segundos"))
 
                 if available {
-                    Text(TXFormat.timestamp(playback.currentTime, documentDuration: playback.duration))
-                        .font(.system(size: 13, design: .monospaced).monospacedDigit())
-                        .foregroundStyle(TX.Colors.textPrimary)
-                        .accessibilityHidden(true)
-                    PositionSlider(current: playback.currentTime, duration: playback.duration) { playback.seek(to: $0) }
+                    PlayerPosition(editor: editor, runs: editor.turnRuns, marks: editor.turnMarks, playhead: playback.playhead, duration: playback.duration)
                     Text(TXFormat.timestamp(playback.duration, documentDuration: playback.duration))
-                        .font(.system(size: 13, design: .monospaced).monospacedDigit())
+                        .font(TX.Typography.playerTime)
                         .foregroundStyle(TX.Colors.textSecondary)
                         .accessibilityHidden(true)
                     Menu {
@@ -53,20 +48,16 @@ struct PlayerBar: View {
                             }
                         }
                     } label: {
-                        Text(rateLabel(playback.rate)).font(.system(size: 12, weight: .medium).monospacedDigit())
+                        Text(rateLabel(playback.rate)).font(TX.Typography.secondaryMedium.digits)
                     }
                     .menuStyle(.borderlessButton)
+                    .tint(TX.Colors.textPrimary)
                     .fixedSize()
                     .help(TXL.t("player.speed", "Velocidad de reproducción"))
                     .accessibilityLabel(TXL.f("player.speed.a11y", "Velocidad, %@", rateLabel(playback.rate)))
-                    if width > 1100 || editor.visible.count > 500, let position = currentSegmentPosition {
-                        Text(TXL.f("player.segmentPosition", "Seg. %@ de %@", TXFormat.integer(position), TXFormat.integer(editor.visible.count)))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(TX.Colors.textSecondary)
-                    }
                 } else {
                     Text(TXL.t("player.unavailable", "El audio original no está disponible"))
-                        .font(.system(size: 12))
+                        .font(TX.Typography.secondary)
                         .foregroundStyle(TX.Colors.textSecondary)
                         .help(playback.missingMediaPath ?? editor.document.sourceURL?.path ?? "")
                     Spacer()
@@ -80,17 +71,8 @@ struct PlayerBar: View {
         .accessibilityLabel(TXL.t("region.player", "Reproductor"))
     }
 
-    private var currentSegmentPosition: Int? {
-        guard let id = editor.playingSegmentId ?? editor.primarySelection, let i = editor.index(of: id) else { return nil }
-        return i + 1
-    }
-
     private func rateLabel(_ rate: Float) -> String {
-        let f = NumberFormatter()
-        f.locale = TXL.locale
-        f.minimumFractionDigits = 0
-        f.maximumFractionDigits = 2
-        return (f.string(from: NSNumber(value: rate)) ?? "\(rate)") + "×"
+        rate.formatted(.number.precision(.fractionLength(0...2)).locale(TXL.locale)) + "×"
     }
 
     private func togglePlay() {
@@ -100,51 +82,42 @@ struct PlayerBar: View {
     }
 }
 
-/// Simple position track (not a waveform): 4 pt track, purple.X played part, 12 pt knob growing to 16 on hover.
-struct PositionSlider: View {
-    let current: TimeInterval
+/// 32 pt circle that answers to the pointer.
+private struct PlayButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        HoverTracking { hovering in
+            configuration.label
+                .foregroundStyle(isEnabled ? TX.Colors.textPrimary : TX.Colors.textDisabled)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(hovering && isEnabled ? TX.Colors.bgControlHover : TX.Colors.bgControl))
+                .overlay(Circle().fill(configuration.isPressed ? TX.Colors.bgPressed : .clear))
+                .contentShape(Circle())
+        }
+    }
+}
+
+/// The time and the map: the only part of the bar that is redrawn while the audio plays, when it can be noticed.
+private struct PlayerPosition: View {
+    /// Only for the actions and the label.
+    let editor: DocumentEditor
+    let runs: [TurnRun]
+    let marks: TurnMapMarks
+    @ObservedObject var playhead: Playhead
     let duration: TimeInterval
-    let onSeek: (TimeInterval) -> Void
-    @State private var hovering = false
-    @State private var dragValue: Double?
 
     var body: some View {
-        GeometryReader { geo in
-            let fraction = dragValue ?? (duration > 0 ? min(max(current / duration, 0), 1) : 0)
-            let knob: CGFloat = hovering || dragValue != nil ? 16 : 12
-            ZStack(alignment: .leading) {
-                Capsule().fill(TX.Colors.bgControl).frame(height: 4)
-                Capsule().fill(TX.Colors.purpleX).frame(width: max(4, geo.size.width * fraction), height: 4)
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: knob, height: knob)
-                    .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
-                    .offset(x: geo.size.width * fraction - knob / 2)
-                    .animation(.easeOut(duration: 0.12), value: knob)
+        // The total keeps the width, so the map does not move when the time grows.
+        Text(TXFormat.timestamp(duration, documentDuration: duration))
+            .hidden()
+            .overlay(alignment: .trailing) {
+                Text(TXFormat.timestamp(playhead.time, documentDuration: duration)).foregroundStyle(TX.Colors.textPrimary)
             }
-            .frame(height: TX.Size.minHit)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { g in dragValue = min(max(g.location.x / max(geo.size.width, 1), 0), 1) }
-                .onEnded { g in
-                    let v = min(max(g.location.x / max(geo.size.width, 1), 0), 1)
-                    onSeek(v * duration)
-                    dragValue = nil
-                })
-        }
-        .frame(height: TX.Size.minHit)
-        .frame(minWidth: 80)
-        .onHover { hovering = $0 }
-        .accessibilityElement()
-        .accessibilityLabel(TXL.t("player.position", "Posición"))
-        .accessibilityValue(TXL.f("player.position.value", "%@ de %@", TXFormat.spokenDuration(current), TXFormat.spokenDuration(duration)))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: onSeek(min(duration, current + 5))
-            case .decrement: onSeek(max(0, current - 5))
-            @unknown default: break
-            }
-        }
+            .font(TX.Typography.playerTime)
+            .accessibilityHidden(true)
+        TurnMapScrubber(runs: runs, marks: marks, current: playhead.time, duration: duration,
+                        label: { editor.turnLabel(at: $0) }, onSeek: { editor.seek(to: $0) })
     }
 }
 
@@ -160,8 +133,17 @@ struct FindBar: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(TX.Colors.textTertiary)
-                        .accessibilityHidden(true)
+                    Menu {
+                        Toggle(TXL.t("find.caseSensitive", "Mayúsculas"), isOn: binding(\.caseSensitive))
+                        Toggle(TXL.t("find.wholeWord", "Palabra completa"), isOn: binding(\.wholeWord))
+                    } label: {
+                        Image(systemName: "magnifyingglass").font(TX.Typography.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .tint(TX.Colors.textSecondary)
+                    .fixedSize()
+                    .help(TXL.t("find.options", "Opciones de búsqueda"))
+                    .accessibilityLabel(TXL.t("find.options", "Opciones de búsqueda"))
                     TextField(TXL.t("find.placeholder", "Buscar"), text: binding(\.query))
                         .textFieldStyle(.plain)
                         .focused($focus, equals: .find)
@@ -172,7 +154,7 @@ struct FindBar: View {
                 .txField()
                 .frame(maxWidth: 280)
                 Text(counter)
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(TX.Typography.meta)
                     .foregroundStyle(TX.Colors.textSecondary)
                     .frame(minWidth: 60, alignment: .leading)
                 Button { editor.stepMatch(-1) } label: { Image(systemName: "chevron.up") }
@@ -185,10 +167,6 @@ struct FindBar: View {
                     .disabled(editor.matches.isEmpty)
                     .help(TXL.t("find.next", "Siguiente ⌘G"))
                     .accessibilityLabel(TXL.t("find.next.a11y", "Coincidencia siguiente"))
-                Toggle(TXL.t("find.caseSensitive", "Mayúsculas"), isOn: binding(\.caseSensitive))
-                    .toggleStyle(.checkbox).font(.system(size: 12))
-                Toggle(TXL.t("find.wholeWord", "Palabra completa"), isOn: binding(\.wholeWord))
-                    .toggleStyle(.checkbox).font(.system(size: 12))
                 Spacer()
                 if !state.showReplace {
                     Button(TXL.t("find.replace", "Reemplazar")) { editor.find?.showReplace = true; focus = .replace }

@@ -17,6 +17,8 @@ final class AppLogger {
         case memory = "Memory"
         case error = "Error"
         case ui = "UI"
+        case dictation = "Dictation"
+        case general = "General"
     }
     
     enum Level: String {
@@ -48,6 +50,13 @@ final class AppLogger {
     // File writing queue
     private let writeQueue = DispatchQueue(label: "com.transcriptor.logger", qos: .utility)
     
+    /// «27.3 (26C62)»: the text of macOS has words in the language of the Mac.
+    nonisolated static let macOSVersion: String = {
+        let text = ProcessInfo.processInfo.operatingSystemVersionString
+        let parts = text.matches(of: /\d[\w.]*/).map(\.output)
+        return parts.count == 2 ? "\(parts[0]) (\(parts[1]))" : text
+    }()
+
     // MARK: - Initialization
     
     private init() {
@@ -57,7 +66,7 @@ final class AppLogger {
         log("App launched", category: .app, metadata: [
             "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-            "os": ProcessInfo.processInfo.operatingSystemVersionString
+            "os": Self.macOSVersion
         ])
     }
     
@@ -92,7 +101,7 @@ final class AppLogger {
         }
         
         #if DEBUG
-        print("📝 \(logLine)")
+        print(logLine)
         #endif
     }
     
@@ -131,7 +140,7 @@ final class AppLogger {
         =====================================
         
         System Info:
-        - macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)
+        - macOS: \(Self.macOSVersion)
         - Memory: \(ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)) GB
         - Processors: \(ProcessInfo.processInfo.processorCount)
         

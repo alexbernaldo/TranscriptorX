@@ -9,9 +9,11 @@ import SwiftUI
 final class DictationOverlayController {
     static let shared = DictationOverlayController()
     private var panel: NonActivatingPanel?
-    private var host: NSHostingView<DictationOverlay>?
+    private var host: NSHostingView<DictationOverlay?>?
+    /// Hidden, it has no content: its bars would go on moving out of sight.
+    var isDrawn: Bool { host?.rootView != nil }
     private var hiding = false
-    static let size = NSSize(width: 420, height: 52)
+    static let size = NSSize(width: 520, height: 52)
 
     func show() {
         // «Oculto» in Ajustes › Dictado: only the permission problems still appear,
@@ -25,7 +27,7 @@ final class DictationOverlayController {
         if panel == nil {
             let panel = NonActivatingPanel(size: Self.size, title: "")
             panel.setAccessibilityElement(false)
-            let host = NSHostingView(rootView: DictationOverlay())
+            let host = NSHostingView<DictationOverlay?>(rootView: nil)
             host.frame = NSRect(origin: .zero, size: Self.size)
             host.autoresizingMask = [.width, .height]
             panel.contentView = host
@@ -56,6 +58,7 @@ final class DictationOverlayController {
                 guard let self, self.hiding else { return }
                 self.hiding = false
                 panel.orderOut(nil)
+                self.host?.rootView = nil
                 panel.alphaValue = 1
             }
         }

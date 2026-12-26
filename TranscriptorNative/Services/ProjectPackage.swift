@@ -3,10 +3,10 @@ import Foundation
 /// Save/open a whole project (metadata + transcript + optional media) as a .transcriptor ZIP.
 enum ProjectPackage {
     static let fileExtension = "transcriptor"
-    private static let zip = "/usr/bin/zip"
-    private static let unzip = "/usr/bin/unzip"
+    private static let zip = URL(fileURLWithPath: "/usr/bin/zip")
+    private static let unzip = URL(fileURLWithPath: "/usr/bin/unzip")
 
-    static func save(transcription: Transcription, to destination: URL) throws {
+    static func save(transcription: Transcription, to destination: URL) async throws {
         let work = FileManager.default.temporaryDirectory
             .appendingPathComponent("txpkg_\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -21,7 +21,11 @@ enum ProjectPackage {
         ]
         try JSONSerialization.data(withJSONObject: manifest)
             .write(to: work.appendingPathComponent("manifest.json"))
-        try JSONEncoder().encode(transcription)
+        // Its original recording and the voices that the user knows are only in this Mac.
+        var document = transcription
+        document.recordingURL = nil
+        document.suggestedNames = nil
+        try JSONEncoder().encode(document)
             .write(to: work.appendingPathComponent("transcript.json"))
 
         if let media = transcription.sourceURL, FileManager.default.fileExists(atPath: media.path) {
@@ -30,29 +34,40 @@ enum ProjectPackage {
             try FileManager.default.copyItem(at: media, to: mediaDir.appendingPathComponent(media.lastPathComponent))
         }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: zip)
-        proc.currentDirectoryURL = work
-        proc.arguments = ["-r", "-q", destination.path, "."]
-        try proc.run(); proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else { throw ProjectError.zipFailed }
+        let result = try await ProcessRunner.run(zip, ["-r", "-q", destination.path, "."], in: work)
+        guard result.status == 0 else { throw ProjectError.zipFailed }
     }
 
-    static func open(from source: URL) throws -> (transcription: Transcription, settings: TranscriptionSettings?) {
+    /// A project out of its package, in a temporary folder that `discard()` removes.
+    struct Opened {
+        let transcription: Transcription
+        let media: URL?
+        fileprivate let folder: URL
+
+        func discard() { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    static func open(from source: URL) async throws -> Opened {
         let work = FileManager.default.temporaryDirectory
             .appendingPathComponent("txpkg_open_\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: work) }
+        do {
+            return try await unpack(source, in: work)
+        } catch {
+            try? FileManager.default.removeItem(at: work)
+            throw error
+        }
+    }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: unzip)
-        proc.arguments = ["-q", source.path, "-d", work.path]
-        try proc.run(); proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else { throw ProjectError.unzipFailed }
+    private static func unpack(_ source: URL, in work: URL) async throws -> Opened {
+        let result = try await ProcessRunner.run(unzip, ["-q", source.path, "-d", work.path])
+        guard result.status == 0 else { throw ProjectError.unzipFailed }
 
         let data = try Data(contentsOf: work.appendingPathComponent("transcript.json"))
         let transcription = try JSONDecoder().decode(Transcription.self, from: data)
-        return (transcription, nil)
+        let media = try? FileManager.default.contentsOfDirectory(
+            at: work.appendingPathComponent("media"), includingPropertiesForKeys: nil, options: .skipsHiddenFiles).first
+        return Opened(transcription: transcription, media: media, folder: work)
     }
 
     enum ProjectError: LocalizedError {

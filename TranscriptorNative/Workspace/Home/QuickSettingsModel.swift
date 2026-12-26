@@ -16,8 +16,6 @@ final class QuickSettingsModel: ObservableObject {
     @Published private(set) var presetId: String?
     /// Last preset applied (for «Volver a Entrevista»).
     @Published private(set) var lastPresetId: String?
-    /// Strength used when «Reducir ruido» is switched on from a tile.
-    var preferredNoise: NoiseReduction = .deepFilter
 
     /// Inicio and Ajustes › Idioma show the same configuration: every change here is
     /// saved as the default, and a change in Ajustes is reflected here at once.
@@ -86,7 +84,13 @@ final class QuickSettingsModel: ObservableObject {
 
     nonisolated static func defaultSettings() -> TranscriptionSettings {
         guard let data = UserDefaults.standard.data(forKey: "transcription_settings"),
-              let saved = try? JSONDecoder().decode(TranscriptionSettings.self, from: data) else { return .default }
+              var saved = try? JSONDecoder().decode(TranscriptionSettings.self, from: data) else {
+            var new = TranscriptionSettings.default
+            if SimpleModels.isOn { new.selectedModelId = SimpleModels.ids[0] }
+            return new
+        }
+        // The lecture preset of earlier versions left this in the settings; it pushes Spanish towards English.
+        if saved.initialPrompt == "Academic lecture. Technical vocabulary." { saved.initialPrompt = "" }
         return saved
     }
 
@@ -109,12 +113,8 @@ final class QuickSettingsModel: ObservableObject {
 
     /// Modelo asignado a cada preset mostrado con su nombre amigable (6.6).
     static func presetModelName(_ id: String?) -> String? {
-        switch id {
-        case "lecture": return ModelCatalog.descriptor(id: "large-v3")?.displayName
-        case "podcast": return ModelCatalog.descriptor(id: "medium")?.displayName
-        case "interview": return ModelCatalog.descriptor(id: "large-v3-turbo")?.displayName
-        default: return nil
-        }
+        guard let id, presetIds.contains(id), !SimpleModels.isOn else { return nil }
+        return ModelCatalog.formattedName(for: presetSettings(id).selectedModelId)
     }
 
     /// Settings for a preset id on top of the user's defaults (record popover).
@@ -131,7 +131,7 @@ final class QuickSettingsModel: ObservableObject {
     func apply(preset id: String) {
         let p = Self.presetSettings(id)
         settings.language = p.language
-        settings.selectedModelId = p.selectedModelId
+        if !SimpleModels.isOn { settings.selectedModelId = p.selectedModelId }
         settings.useVAD = p.useVAD
         settings.vadThreshold = p.vadThreshold
         settings.vadMinSilenceDuration = p.vadMinSilenceDuration
@@ -148,6 +148,12 @@ final class QuickSettingsModel: ObservableObject {
         pushDefaults()
     }
 
+    func clearPreset() {
+        presetId = nil
+        lastPresetId = nil
+        pushDefaults()
+    }
+
     /// Call after any manual change: a value differing from the preset makes it «Personalizado».
     func userChanged() {
         sanitize()
@@ -158,9 +164,9 @@ final class QuickSettingsModel: ObservableObject {
     /// The values a preset fixes are still the preset's.
     private func matches(preset id: String) -> Bool {
         let p = Self.presetSettings(id)
-        let presetDiarization = p.enableDiarization && ModelCapabilities.supportsDiarization(p.selectedModelId)
+        let presetDiarization = p.enableDiarization && ModelCapabilities.supportsDiarization(settings.selectedModelId)
         return settings.language == p.language
-            && settings.selectedModelId == p.selectedModelId
+            && (SimpleModels.isOn || settings.selectedModelId == p.selectedModelId)
             && settings.useVAD == p.useVAD
             && settings.deepfilter == p.deepfilter
             && settings.isolateVoice == p.isolateVoice
@@ -178,15 +184,15 @@ final class QuickSettingsModel: ObservableObject {
         }
     }
 
-    /// Noise reduction as one choice: Desactivada · DeepFilter · Demucs.
+    /// Noise reduction as one choice: No · Reducir ruido (DeepFilter) · Aislar la voz (HTDemucs).
     enum NoiseReduction: String, CaseIterable, Identifiable {
         case off, deepFilter, demucs
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .off: return TXL.t("options.noise.off", "Desactivada")
-            case .deepFilter: return "DeepFilter"
-            case .demucs: return "Demucs"
+            case .off: return TXL.t("common.no", "No")
+            case .deepFilter: return OptionName.reduceNoise
+            case .demucs: return OptionName.isolateVoice
             }
         }
     }
@@ -196,7 +202,6 @@ final class QuickSettingsModel: ObservableObject {
         set {
             settings.deepfilter = newValue == .deepFilter
             settings.isolateVoice = newValue == .demucs
-            if newValue != .off { preferredNoise = newValue }
             userChanged()
         }
     }
@@ -210,14 +215,13 @@ final class QuickSettingsModel: ObservableObject {
         let modelDesc = ModelCatalog.descriptor(id: s.selectedModelId)
         let showTech = TaskModelPreferences.shared.showTechnicalNames
         let modelName = modelDesc.map { ModelCatalog.formattedName(for: $0.id, showTechnical: showTech) } ?? s.selectedModelId
-        let engineBadge = modelDesc?.engine.badge ?? "Whisper"
-        tags.append("\(modelName) · \(engineBadge)")
+        tags.append([modelName, modelDesc?.engine.badge].compactMap { $0 }.joined(separator: " · "))
         tags.append(TXFormat.languageName(s.language))
-        if s.isolateVoice { tags.append("Demucs") } else if s.deepfilter { tags.append("DeepFilter") }
-        if s.normalize { tags.append(TXL.t("options.tag.normalize", "Normalizar")) }
-        if s.useVAD { tags.append(TXL.t("options.tag.vad", "Detección de voz")) }
-        if s.enableDiarization { tags.append(TXL.t("options.tag.speakers", "Hablantes")) }
-        if s.translate { tags.append(TXL.t("options.tag.translate", "Traducir al inglés")) }
+        if s.isolateVoice { tags.append(OptionName.isolateVoice) } else if s.deepfilter { tags.append(OptionName.reduceNoise) }
+        if s.normalize { tags.append(OptionName.evenVolume) }
+        if s.useVAD { tags.append(OptionName.skipSilences) }
+        if s.enableDiarization { tags.append(OptionName.speakers) }
+        if s.translate { tags.append(OptionName.translate) }
         return tags
     }
 }
@@ -228,35 +232,43 @@ enum ModelCapabilities {
     /// model supports it, in any language.
     static func supportsDiarization(_ modelId: String) -> Bool { true }
 
+    /// Whether the files model writes clean or literal text (Cohere and Parakeet).
+    @MainActor
+    static func supportsTranscriptStyle(_ settings: TranscriptionSettings) -> Bool {
+        let context = ModelSelection.context(language: settings.language, translate: settings.translate)
+        let resolution = ModelResolver.resolve(
+            task: .files, assignment: ModelAssignment(storage: settings.selectedModelId), in: context)
+        return resolution.model.map { writesStyles($0.id) } ?? false
+    }
+
+    /// Whisper is the one that translates, from the languages that it knows.
+    static func canTranslate(_ settings: TranscriptionSettings) -> Bool {
+        guard !isEnglishOnly(settings.selectedModelId) else { return false }
+        return SpokenLanguages.language(settings.language).map { $0.whisperCode != nil } ?? true
+    }
+
+    static func writesStyles(_ modelId: String) -> Bool {
+        let engine = ModelCatalog.descriptor(id: modelId)?.engine
+        return engine == .cohere || engine == .parakeet
+    }
+
     /// Help under «Identificar hablantes»: what happens the first time.
     static var speakersHelp: String {
         SpeakerDiarizationService.areModelsDownloaded
             ? TXL.t("options.speakers.help", "Detecta quién habla en este Mac. Funciona en cualquier idioma.")
             : TXL.t("options.speakers.helpDownload", "Detecta quién habla en este Mac. La primera vez descarga el modelo de hablantes.")
     }
+
+    /// Help of voice isolation: what it is for and what happens the first time.
+    static var voiceIsolationHelp: String {
+        VoiceIsolationModel.isDownloaded
+            ? TXL.t("options.voice.help", "Separa la voz de la música. Tarda más.")
+            : TXL.f("options.voice.helpDownload", "Separa la voz de la música. Tarda más. La primera vez descarga %@.",
+                    TXFormat.bytes(VoiceIsolationModel.downloadSize))
+    }
+
     /// English-only models end in «.en»; none of the catalogue models is one.
     static func isEnglishOnly(_ modelId: String) -> Bool {
         ModelCatalog.descriptor(id: modelId)?.isEnglishOnly ?? (modelId.hasSuffix(".en") || modelId.contains(".en-"))
-    }
-
-    struct Entry: Identifiable {
-        let id: String
-        let size: String
-        let neuralEngine: Bool
-        let englishOnly: Bool
-    }
-
-    /// Vista derivada de ModelCatalog (única fuente de verdad)
-    static var catalogue: [Entry] {
-        let showExp = UserDefaults.standard.bool(forKey: "showExperimentalModels")
-        return ModelCatalog.visible(showExperimental: showExp)
-            .map { d in
-                Entry(
-                    id: d.id,
-                    size: ModelStorageService.shared.displaySize(for: d.id),
-                    neuralEngine: d.capabilities.computeUnits == .neuralEngine,
-                    englishOnly: d.isEnglishOnly
-                )
-            }
     }
 }

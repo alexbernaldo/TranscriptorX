@@ -100,7 +100,7 @@ func appIcon(pixels: Int) -> Data {
         let reduced = pixels <= 32
         let stroke: CGFloat = pixels < 16 * 2 && pixels <= 16 ? 4.5 : 4
         drawMark(in: ctx, rect: symbol, stroke: stroke, reduced: reduced,
-                 colorA: color(0xEDEBF2), colorFragment: color(0xB9A9FF, 0.70), colorB: color(0x7C5CFF))
+                 colorA: color(0xEDEBF2), colorFragment: color(0xFFB07A, 0.70), colorB: color(0xFF5E00))
     }
 }
 
@@ -138,7 +138,7 @@ func documentIcon(pixels: Int) -> Data {
         let symbolSide = 14 * u
         let symbol = CGRect(x: page.midX - symbolSide / 2, y: page.minY + 6 * u, width: symbolSide, height: symbolSide)
         drawMark(in: ctx, rect: symbol, stroke: pixels < 32 ? 4.5 : 4, reduced: true,
-                 colorA: color(0xEDEBF2), colorFragment: color(0xB9A9FF, 0.70), colorB: color(0x7C5CFF))
+                 colorA: color(0xEDEBF2), colorFragment: color(0xFFB07A, 0.70), colorB: color(0xFF5E00))
         // «TRANSCRIPTOR» at 11 pt (relative to a 128 pt icon) at the base.
         if pixels >= 64 {
             let fontSize = 11 * s / 128
@@ -193,9 +193,9 @@ func svg(_ body: String) -> String {
 }
 func px(_ u: CGFloat) -> CGFloat { 256 + u * 16 }
 let strokeA = "<line x1=\"\(px(7))\" y1=\"\(px(25))\" x2=\"\(px(25))\" y2=\"\(px(7))\" stroke=\"#EDEBF2\" stroke-width=\"64\" stroke-linecap=\"round\"/>"
-let strokeB = "<circle cx=\"\(px(7))\" cy=\"\(px(7))\" r=\"32\" fill=\"#B9A9FF\" fill-opacity=\"0.7\"/>"
-    + "<line x1=\"\(px(11))\" y1=\"\(px(11))\" x2=\"\(px(12))\" y2=\"\(px(12))\" stroke=\"#B9A9FF\" stroke-opacity=\"0.7\" stroke-width=\"64\" stroke-linecap=\"round\"/>"
-    + "<line x1=\"\(px(16))\" y1=\"\(px(16))\" x2=\"\(px(25))\" y2=\"\(px(25))\" stroke=\"#7C5CFF\" stroke-width=\"64\" stroke-linecap=\"round\"/>"
+let strokeB = "<circle cx=\"\(px(7))\" cy=\"\(px(7))\" r=\"32\" fill=\"#FFB07A\" fill-opacity=\"0.7\"/>"
+    + "<line x1=\"\(px(11))\" y1=\"\(px(11))\" x2=\"\(px(12))\" y2=\"\(px(12))\" stroke=\"#FFB07A\" stroke-opacity=\"0.7\" stroke-width=\"64\" stroke-linecap=\"round\"/>"
+    + "<line x1=\"\(px(16))\" y1=\"\(px(16))\" x2=\"\(px(25))\" y2=\"\(px(25))\" stroke=\"#FF5E00\" stroke-width=\"64\" stroke-linecap=\"round\"/>"
 try svg(strokeA).write(to: assets.appendingPathComponent("StrokeA.svg"), atomically: true, encoding: .utf8)
 try svg(strokeB).write(to: assets.appendingPathComponent("StrokeB.svg"), atomically: true, encoding: .utf8)
 let iconJSON = """

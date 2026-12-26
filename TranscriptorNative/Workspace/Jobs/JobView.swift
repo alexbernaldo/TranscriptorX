@@ -1,57 +1,82 @@
 import SwiftUI
 import AppKit
 
-/// Trabajo en proceso (spec 6.6): title, origin, settings, phases, actions, error panel by
-/// cause, and the segments the engine has produced so far (F04 streaming).
+/// Trabajo en proceso (spec 6.6): what it is doing, and below the text the engine has produced so far,
+/// in the same place where the document will show it.
 struct JobView: View {
     let job: TranscriptionJob
     @EnvironmentObject var workspace: WorkspaceState
     @ObservedObject private var downloads = ModelDownloadCenter.shared
+    @AppStorage("transcriptSize") private var transcriptSizeRaw = TX.TranscriptSize.normal.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsSteps = false
+
+    private var style: TX.TextStyle { (TX.TranscriptSize(rawValue: transcriptSizeRaw) ?? .normal).style }
+    private var hasText: Bool { !job.streamSegments.isEmpty }
 
     var body: some View {
-        let p = JobPresentation(job)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header(p)
-                if job.status == .failed { JobErrorPanel(job: job) }
-                if job.status == .waitingModel { waitingModelPanel }
-                if job.status == .processing || job.status == .queued { phases(p) }
-                actions
-                if !job.streamSegments.isEmpty || job.status == .processing {
-                    StreamedText(job: job)
+        Group {
+            if hasText {
+                VStack(spacing: 0) {
+                    column(state)
+                    LiveEdgeScroll { column(StreamedText(job: job, style: style).padding(.bottom, TX.Space.s48)) }
                 }
+            } else {
+                ScrollView { column(state) }
             }
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(.vertical, TX.Space.s40)
-            .padding(.horizontal, TX.Space.s32)
-            .frame(maxWidth: .infinity)
         }
         .background(TX.Colors.bgWindow)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TXL.t("region.job", "Trabajo en proceso"))
     }
 
+    private func column(_ content: some View) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, TX.Space.s32)
+            .frame(maxWidth: style.columnWidth())
+            .frame(maxWidth: .infinity)
+    }
+
+    private var state: some View {
+        let presentation = JobPresentation(job)
+        return VStack(alignment: .leading, spacing: TX.Space.s16) {
+            header(presentation)
+            if job.status == .failed { JobErrorPanel(job: job) }
+            if job.status == .waitingModel { waitingModelPanel }
+            if job.status == .queued {
+                Text(presentation.statusLine).font(TX.Typography.ui).foregroundStyle(TX.Colors.textSecondary)
+                TXProgressLine(kind: .waiting)
+            }
+            if job.status == .processing {
+                if hasText { progress(presentation) }
+                if !hasText || showsSteps { steps(presentation) }
+            }
+        }
+        .padding(.top, TX.Space.s24)
+        .padding(.bottom, TX.Space.s16)
+    }
+
     // MARK: Header
 
-    private func header(_ p: JobPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(p.title)
+    private func header(_ presentation: JobPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: TX.Space.s8) {
+                Text(presentation.title)
                     .txStyle(TX.Typography.documentTitle)
                     .foregroundStyle(TX.Colors.textPrimary)
                     .lineLimit(2)
-                if let tag = p.tag { TXStatusTag(text: tag.0, kind: tag.1) }
+                if let tag = presentation.tag, job.status != .processing { TXStatusTag(text: tag.0, kind: tag.1) }
+                Spacer(minLength: TX.Space.s16)
+                actions
             }
-            Text(origin)
-                .font(.system(size: 12, design: .monospaced))
+            Text(summary)
+                .font(TX.Typography.meta)
                 .foregroundStyle(TX.Colors.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .textSelection(.enabled)
-                .help(origin)
-            FlowTags(tags: QuickSettingsModel.summaryTags(for: job.settings, presetName: job.urlMethod == .subtitles ? nil : job.presetName)
-                     + (job.urlMethod == .subtitles ? [TXL.t("link.method.subtitles.tag", "Subtítulos de YouTube")] : [])
-                     + (job.languageNotice.map { [$0] } ?? []))
+                .help(([origin] + settings).joined(separator: "\n"))
+            if job.urlMethod != .subtitles { ProcessingLine(work: .transcription) }
         }
     }
 
@@ -60,43 +85,81 @@ struct JobView: View {
         return TXFormat.displayPath(job.fileURL.path)
     }
 
-    // MARK: Phases (done ✓, current indicator, pending ○)
+    private var settings: [String] {
+        if job.urlMethod == .subtitles { return [TXL.t("link.method.subtitles.tag", "Subtítulos de YouTube")] }
+        return QuickSettingsModel.summaryTags(for: job.settings, presetName: job.presetName)
+    }
 
-    private func phases(_ p: JobPresentation) -> some View {
-        let steps = JobStep.steps(for: job)
-        let current = JobStep.current(for: job)
-        let currentIndex = current.flatMap { steps.firstIndex(of: $0) } ?? (job.status == .queued ? -1 : 0)
-        return VStack(alignment: .leading, spacing: 10) {
-            if job.status == .queued {
-                HStack(spacing: 8) {
-                    Text(p.statusLine).font(.system(size: 13)).foregroundStyle(TX.Colors.textSecondary)
+    /// «Grabaciones · Rápido · Español»: the title is already the name of the file.
+    private var summary: String {
+        var parts: [String] = []
+        if case .url(let link) = job.source {
+            parts.append(URL(string: link)?.host() ?? link)
+        } else {
+            parts.append(job.fileURL.deletingLastPathComponent().lastPathComponent)
+        }
+        if job.urlMethod == .subtitles { return (parts + settings).joined(separator: " · ") }
+        parts.append(ModelCatalog.formattedName(for: job.settings.selectedModelId, showTechnical: TaskModelPreferences.shared.showTechnicalNames))
+        parts.append(job.languageNotice ?? TXFormat.languageName(job.settings.language))
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Progress
+
+    /// One line while the text arrives; a click shows all the steps.
+    private func progress(_ presentation: JobPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { showsSteps.toggle() } label: {
+                HStack(spacing: 6) {
+                    Text(presentation.phaseWithTimeLeft)
+                        .font(TX.Typography.uiMedium.digits)
+                        .foregroundStyle(TX.Colors.textPrimary)
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : TX.Motion.enter(0.2), value: job.progress)
+                    Image(systemName: "chevron.right")
+                        .font(TX.Typography.meta)
+                        .foregroundStyle(TX.Colors.textTertiary)
+                        .rotationEffect(.degrees(showsSteps ? 90 : 0))
                 }
-                TXProgressLine(kind: .waiting).frame(maxWidth: 240)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(TXL.t("job.steps.help", "Ver todos los pasos. Podrás editar el texto cuando termine."))
+            .accessibilityValue(presentation.accessibilityValue ?? "")
+            if let kind = presentation.progress { TXProgressLine(kind: kind) }
+        }
+    }
+
+    private func steps(_ presentation: JobPresentation) -> some View {
+        let steps = JobStep.steps(for: job)
+        let current = JobStep.current(for: job).flatMap { steps.firstIndex(of: $0) } ?? 0
+        return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Group {
-                        if index < currentIndex {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(TX.Colors.success)
-                        } else if index == currentIndex {
+                        if index < current {
+                            Image(systemName: "checkmark").foregroundStyle(TX.Colors.textSecondary)
+                        } else if index == current {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "circle").foregroundStyle(TX.Colors.textTertiary)
                         }
                     }
+                    .font(TX.Typography.secondary)
                     .frame(width: 16)
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(index == currentIndex ? p.phaseText : step.title)
-                            .font(.system(size: 13, weight: index == currentIndex ? .medium : .regular).monospacedDigit())
-                            .foregroundStyle(index <= currentIndex ? TX.Colors.textPrimary : TX.Colors.textSecondary)
-                        if index == currentIndex, let kind = p.progress {
+                        Text(index == current ? presentation.phaseText : step.title)
+                            .font(index == current ? TX.Typography.uiMedium.digits : TX.Typography.ui)
+                            .foregroundStyle(index == current ? TX.Colors.textPrimary : TX.Colors.textSecondary)
+                        if index == current, !hasText, let kind = presentation.progress {
                             TXProgressLine(kind: kind).frame(maxWidth: 320)
                         }
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityValue(index < currentIndex ? TXL.t("job.step.done", "hecho") : (index == currentIndex ? TXL.t("job.step.current", "en curso") : TXL.t("job.step.pending", "pendiente")))
+                .accessibilityValue(index < current ? TXL.t("job.step.done", "hecho")
+                    : (index == current ? TXL.t("job.step.current", "en curso") : TXL.t("job.step.pending", "pendiente")))
             }
         }
     }
@@ -115,7 +178,7 @@ struct JobView: View {
                 Text(total > 0
                      ? TXL.f("model.downloading.bytes", "Descargando %@ · %@ de %@", modelDisplayName, TXFormat.bytes(received), TXFormat.bytes(total))
                      : TXL.f("model.downloading", "Descargando %@…", modelDisplayName))
-                    .font(.system(size: 13).monospacedDigit())
+                    .font(TX.Typography.ui.digits)
                     .foregroundStyle(TX.Colors.textPrimary)
                     .help(technicalName)
                 TXProgressLine(kind: total > 0 ? .determinate(Double(received) / Double(total)) : .indeterminate)
@@ -124,7 +187,7 @@ struct JobView: View {
                     .buttonStyle(TXBorderlessButtonStyle())
             case .pending:
                 Text(TXL.f("model.pending", "%@ espera su turno para descargarse", modelDisplayName))
-                    .font(.system(size: 13)).foregroundStyle(TX.Colors.textSecondary)
+                    .font(TX.Typography.ui).foregroundStyle(TX.Colors.textSecondary)
                     .help(technicalName)
                 TXProgressLine(kind: .waiting).frame(maxWidth: 320)
             case .failed:
@@ -137,11 +200,11 @@ struct JobView: View {
                 .help(technicalName)
             case nil:
                 Text(TXL.f("model.notDownloaded", "%@ no está descargado", modelDisplayName))
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(TX.Colors.textPrimary)
+                    .font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
                     .help(technicalName)
                 let size = ModelStorageService.shared.displaySize(for: modelId)
                 Text(TXL.f("model.downloadSize", "Ocupa %@ en disco.", size))
-                    .font(.system(size: 12)).foregroundStyle(TX.Colors.textSecondary)
+                    .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                 Button(TXL.t("model.download", "Descargar")) { downloads.download(modelId) }
                     .buttonStyle(TXSecondaryButtonStyle())
             }
@@ -151,24 +214,25 @@ struct JobView: View {
     // MARK: Actions
 
     private var actions: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: TX.Space.s8) {
+            if job.fileURL.isFileURL, FileManager.default.fileExists(atPath: job.fileURL.path) {
+                Button { NSWorkspace.shared.activateFileViewerSelecting([job.fileURL]) } label: { Image(systemName: "folder") }
+                    .buttonStyle(TXIconButtonStyle())
+                    .help(TXL.t("common.showInFinder", "Mostrar en Finder"))
+                    .accessibilityLabel(TXL.t("common.showInFinder", "Mostrar en Finder"))
+            }
             if job.status == .recoverable {
-                Button(TXL.t("recovery.resume", "Reanudar")) { JobManager.shared.retry(jobId: job.id) }
-                    .buttonStyle(TXPrimaryButtonStyle())
                 Button(TXL.t("recovery.discardButton", "Descartar")) { RecoveryActions.confirmDiscard(job) }
                     .buttonStyle(TXSecondaryButtonStyle())
+                Button(TXL.t("recovery.resume", "Reanudar")) { JobManager.shared.retry(jobId: job.id) }
+                    .buttonStyle(TXPrimaryButtonStyle())
             }
             if job.canCancel {
                 Button(TXL.t("job.cancel", "Cancelar trabajo")) { workspace.cancel(job: job.id) }
                     .buttonStyle(TXSecondaryButtonStyle())
             }
-            if job.fileURL.isFileURL, FileManager.default.fileExists(atPath: job.fileURL.path) {
-                Button(TXL.t("common.showInFinder", "Mostrar en Finder")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([job.fileURL])
-                }
-                .buttonStyle(TXBorderlessButtonStyle())
-            }
         }
+        .fixedSize()
     }
 }
 
@@ -177,6 +241,14 @@ struct JobView: View {
 struct JobErrorPanel: View {
     let job: TranscriptionJob
     @EnvironmentObject var workspace: WorkspaceState
+
+    /// Names the engine that failed, if it is known.
+    static func engineExplanation(modelId: String) -> String {
+        guard let engine = ModelCatalog.descriptor(id: modelId)?.engine.badge else {
+            return TXL.t("error.engine.unknown", "Vuelve a intentarlo o prueba con otro modelo.")
+        }
+        return TXL.f("error.engine.text", "%@ se ha detenido. Vuelve a intentarlo o prueba con otro modelo.", engine)
+    }
 
     var body: some View {
         let error = job.error ?? JobError(kind: .other, message: job.errorMessage ?? "", technicalDetails: nil)
@@ -202,11 +274,9 @@ struct JobErrorPanel: View {
             }
         case .missingDependency(let name):
             ErrorBlock(title: TXL.f("error.missing.title", "Falta %@", name),
-                       explanation: name == "FFmpeg"
-                        ? TXL.t("error.missing.ffmpeg", "Hace falta para leer audio y vídeo.")
-                        : TXL.t("error.missing.whisper", "Hace falta para transcribir."),
+                       explanation: TXL.t("error.missing.ffmpeg", "Hace falta para abrir mkv, webm y ogg, y para los filtros de audio."),
                        details: error.technicalDetails) {
-                if name == "FFmpeg" { CopyCommandButton(command: "brew install ffmpeg") }
+                CopyCommandButton(command: "brew install ffmpeg")
                 Button(TXL.t("diagnostics.open", "Abrir diagnóstico")) { workspace.sheet = .diagnostics }
                     .buttonStyle(TXSecondaryButtonStyle())
                 Button(TXL.t("common.retry", "Reintentar")) { JobManager.shared.retry(jobId: job.id) }
@@ -238,7 +308,7 @@ struct JobErrorPanel: View {
             .help(model)
         case .engine, .other:
             ErrorBlock(title: TXL.t("error.engine.title", "La transcripción se ha detenido"),
-                       explanation: TXL.t("error.engine.text", "whisper terminó con un error."),
+                       explanation: Self.engineExplanation(modelId: job.settings.selectedModelId),
                        details: error.technicalDetails ?? error.message) {
                 Button(TXL.t("common.retry", "Reintentar")) { JobManager.shared.retry(jobId: job.id) }
                     .buttonStyle(TXSecondaryButtonStyle())
@@ -280,10 +350,10 @@ struct ErrorBlock<Actions: View>: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(TX.Typography.uiSemibold)
                         .foregroundStyle(TX.Colors.textPrimary)
                     Text(explanation)
-                        .font(.system(size: 13))
+                        .font(TX.Typography.ui)
                         .foregroundStyle(TX.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -295,22 +365,19 @@ struct ErrorBlock<Actions: View>: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ScrollView {
                             Text(details)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(TX.Typography.timestamp)
                                 .foregroundStyle(TX.Colors.textSecondary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(maxHeight: 160)
-                        Button(TXL.t("common.copy", "Copiar")) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(details, forType: .string)
-                        }
-                        .buttonStyle(TXBorderlessButtonStyle())
+                        CopyButton { details }
+                            .buttonStyle(TXBorderlessButtonStyle())
                     }
                     .padding(.top, 6)
                 } label: {
                     Text(TXL.t("common.technicalDetails", "Detalles técnicos"))
-                        .font(.system(size: 12))
+                        .font(TX.Typography.secondary)
                         .foregroundStyle(TX.Colors.textSecondary)
                 }
                 .padding(.leading, 24)
@@ -325,14 +392,8 @@ struct ErrorBlock<Actions: View>: View {
 
 struct CopyCommandButton: View {
     let command: String
-    @State private var copied = false
     var body: some View {
-        Button(copied ? TXL.t("common.copied", "Copiado") : TXL.t("common.copyInstall", "Copiar comando de instalación")) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(command, forType: .string)
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
-        }
+        CopyButton(title: TXL.t("common.copyInstall", "Copiar comando de instalación")) { command }
         .buttonStyle(TXSecondaryButtonStyle())
         .help(command)
     }
@@ -348,45 +409,38 @@ struct FlowTags: View {
     }
 }
 
-// MARK: - Streamed segments (read-only, anchored to the end)
+// MARK: - Text so far (read-only)
 
 struct StreamedText: View {
     let job: TranscriptionJob
+    let style: TX.TextStyle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pinnedToEnd = true
-    @State private var seenCount = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TXSeparator()
-            Text(TXL.t("job.stream.title", "Texto recibido"))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(TX.Colors.textTertiary)
-                .textCase(.uppercase)
-            Text(TXL.t("job.stream.hint", "Podrás editar el texto cuando termine la transcripción."))
-                .font(.system(size: 12))
-                .foregroundStyle(TX.Colors.textSecondary)
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(job.streamSegments) { segment in
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(TXFormat.timestamp(segment.start, documentDuration: job.fileDuration ?? segment.end))
-                            .txStyle(TX.Typography.timestamp)
-                            .foregroundStyle(TX.Colors.textTertiary)
-                            .frame(width: 64, alignment: .leading)
-                        Text(segment.text)
-                            .txStyle(TX.Typography.transcript)
-                            .foregroundStyle(TX.Colors.textPrimary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
+        LazyVStack(alignment: .leading, spacing: TX.Space.s12) {
+            ForEach(job.streamSegments) { segment in
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(TXFormat.timestamp(segment.start, documentDuration: job.fileDuration ?? segment.end))
+                        .txStyle(TX.Typography.timestamp)
+                        .foregroundStyle(TX.Colors.textTertiary)
+                        .frame(width: TX.Size.timestampGutter, alignment: .leading)
+                    Text(segment.text)
+                        .txStyle(style)
+                        .foregroundStyle(TX.Colors.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .txReadingDirection(of: segment.text)
                 }
-                if job.status == .processing {
-                    WaitingFragments().padding(.leading, 76).padding(.top, 4)
-                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : TX.Motion.liveSegment, value: job.streamSegments.count)
+            if job.status == .processing {
+                WaitingFragments().padding(.leading, TX.Size.timestampGutter).padding(.top, 4)
+            }
         }
+        .padding(.top, TX.Space.s16)
+        .padding(.trailing, TX.Size.segmentMargin)
+        .animation(reduceMotion ? TX.Motion.fade : TX.Motion.liveSegment, value: job.streamSegments.count)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TXL.t("job.stream.a11y", "Texto recibido hasta ahora"))
     }

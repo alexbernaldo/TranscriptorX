@@ -5,9 +5,13 @@ import SwiftUI
 struct ModelPickerView: View {
     let task: ModelTask
     var currentLanguage: String? = nil
-    var translate: Bool = false
+    var translate: Bool?
     /// «Gestionar modelos…» no se ofrece dentro de Ajustes › Modelos.
     var showsManage: Bool = true
+    /// Where there is no room to say what «Automático» uses.
+    var isShort = false
+    /// Instead of the name of the model.
+    var title: String?
     @Binding var assignment: ModelAssignment
 
     @ObservedObject private var prefs = TaskModelPreferences.shared
@@ -15,27 +19,17 @@ struct ModelPickerView: View {
     @ObservedObject private var downloads = ModelDownloadCenter.shared
 
     private var resolverContext: ModelResolverContext {
-        ModelResolverContext(
-            installed: storage.installedModelIds(),
-            osMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
-            showExperimental: prefs.showExperimental,
-            language: currentLanguage,
-            translateToEnglish: translate
-        )
+        prefs.context(for: task, language: currentLanguage, translate: translate)
     }
 
     private var resolvedTarget: ModelDescriptor? {
-        ModelResolver.resolve(
-            task: task,
-            assignment: .automatic,
-            filesAssignment: prefs.filesAssignment,
-            in: resolverContext
-        ).model ?? ModelResolver.automaticTarget(task: task, in: resolverContext)
+        prefs.automaticModel(for: task, language: currentLanguage, translate: translate)
     }
 
     private var buttonLabelText: String {
         switch assignment {
         case .automatic:
+            guard !isShort else { return TXL.t("models.auto.short", "Automático") }
             let targetName = resolvedTarget.map { ModelCatalog.formattedName(for: $0.id, showTechnical: prefs.showTechnicalNames) } ?? "—"
             return TXL.f("models.auto.label", "Automático · %@", targetName)
         case .model(let id):
@@ -45,45 +39,10 @@ struct ModelPickerView: View {
 
     var body: some View {
         Menu {
-            // 1. Automático
-            let autoResolvedName = resolvedTarget.map { ModelCatalog.formattedName(for: $0.id, showTechnical: prefs.showTechnicalNames) } ?? "—"
-            Button {
-                assignment = .automatic
-            } label: {
-                let autoTitle = TXL.f("models.auto.menuItem", "Automático · ahora: %@", autoResolvedName)
-                if assignment == .automatic {
-                    Label(autoTitle, systemImage: "checkmark")
-                } else {
-                    Text(autoTitle)
-                }
-            }
-
-            Divider()
-
-            // 2. Recomendados
-            let recommended = eligibleModels(group: .recommended)
-            if !recommended.isEmpty {
-                Section(TXL.t("models.group.recommended", "Recomendados")) {
-                    ForEach(recommended) { modelRow($0) }
-                }
-            }
-
-            // 3. Avanzados
-            let advanced = eligibleModels(group: .advanced)
-            if !advanced.isEmpty {
-                Section(TXL.t("models.group.advanced", "Avanzados")) {
-                    ForEach(advanced) { modelRow($0) }
-                }
-            }
-
-            // 4. Experimentales (si están activados)
-            if prefs.showExperimental {
-                let experimental = eligibleModels(group: .experimental)
-                if !experimental.isEmpty {
-                    Section(TXL.t("models.group.experimental", "Experimentales")) {
-                        ForEach(experimental) { modelRow($0) }
-                    }
-                }
+            if prefs.isSimple {
+                ForEach(ModelCatalog.eligible(for: task, showExperimental: false)) { modelRow($0) }
+            } else {
+                everyModel
             }
 
             if showsManage {
@@ -93,11 +52,54 @@ struct ModelPickerView: View {
                 }
             }
         } label: {
-            Text(buttonLabelText)
+            Text(title ?? buttonLabelText)
         }
         .fixedSize()
         .help(TXL.t("models.help", "Modelo de transcripción"))
         .accessibilityLabel(TXL.f("models.a11y", "Modelo: %@", buttonLabelText))
+    }
+
+    @ViewBuilder private var everyModel: some View {
+        // 1. Automático
+        let autoResolvedName = resolvedTarget.map { ModelCatalog.formattedName(for: $0.id, showTechnical: prefs.showTechnicalNames) } ?? "—"
+        Button {
+            assignment = .automatic
+        } label: {
+            let autoTitle = TXL.f("models.auto.menuItem", "Automático · ahora: %@", autoResolvedName)
+            if assignment == .automatic {
+                Label(autoTitle, systemImage: "checkmark")
+            } else {
+                Text(autoTitle)
+            }
+        }
+
+        Divider()
+
+        // 2. Recomendados
+        let recommended = eligibleModels(group: .recommended)
+        if !recommended.isEmpty {
+            Section(TXL.t("models.group.recommended", "Recomendados")) {
+                ForEach(recommended) { modelRow($0) }
+            }
+        }
+
+        // 3. Avanzados
+        let advanced = eligibleModels(group: .advanced)
+        if !advanced.isEmpty {
+            Section(TXL.t("models.group.advanced", "Avanzados")) {
+                ForEach(advanced) { modelRow($0) }
+            }
+        }
+
+        // 4. Experimentales (si están activados)
+        if prefs.showExperimental {
+            let experimental = eligibleModels(group: .experimental)
+            if !experimental.isEmpty {
+                Section(TXL.t("models.group.experimental", "Experimentales")) {
+                    ForEach(experimental) { modelRow($0) }
+                }
+            }
+        }
     }
 
     private func eligibleModels(group: ModelGroup) -> [ModelDescriptor] {
@@ -129,7 +131,7 @@ struct ModelPickerView: View {
             Button {
                 assignment = .model(m.id)
             } label: {
-                let fullTitle = ([name, m.engine.badge, badge, stateText].compactMap { $0 }).joined(separator: " · ")
+                let fullTitle = (prefs.isSimple ? [name, stateText] : [name, m.engine.badge, badge, stateText]).compactMap { $0 }.joined(separator: " · ")
                 if isSelected {
                     Label(fullTitle, systemImage: "checkmark")
                 } else {
@@ -155,10 +157,10 @@ struct ModelInUseChip: View {
         let engine = d?.engine.badge
         let text = [name, engine].compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: 4) {
-            Image(systemName: "cpu").font(.system(size: 10)).accessibilityHidden(true)
+            Image(systemName: "cpu").font(TX.Typography.meta).accessibilityHidden(true)
             Text(prefix.map { "\($0) \(text)" } ?? text)
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(TX.Typography.meta)
         .foregroundStyle(TX.Colors.textSecondary)
         .lineLimit(1)
         .padding(.horizontal, 6)
@@ -167,5 +169,22 @@ struct ModelInUseChip: View {
         .help(modelId)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TXL.f("models.inUse.a11y", "Modelo en uso: %@", text))
+    }
+}
+
+/// «Liberar ahora». While a model works, it is freed when it ends.
+struct FreeMemoryButton: View {
+    @ObservedObject private var memory = ModelMemoryManager.shared
+
+    private var title: String {
+        if memory.freesAfterUse { return TXL.t("models.memory.willFree", "Se liberará al terminar") }
+        return memory.isAnyModelInUse
+            ? TXL.t("models.memory.freeAfter", "Liberar al terminar") : TXL.t("models.memory.freeNow", "Liberar ahora")
+    }
+
+    var body: some View {
+        Button(title) { Task { await memory.free() } }
+            .buttonStyle(TXSecondaryButtonStyle(size: .small))
+            .disabled(memory.freesAfterUse)
     }
 }

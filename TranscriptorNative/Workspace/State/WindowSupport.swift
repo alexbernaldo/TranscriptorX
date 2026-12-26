@@ -54,6 +54,22 @@ final class DocumentFocus: ObservableObject {
 /// Native alerts for .transcriptor projects (spec 6.15).
 @MainActor
 enum ProjectAlerts {
+    enum Choice { case replace, keepBoth, cancel }
+
+    static func askAboutExisting(_ existing: Transcription) -> Choice {
+        let alert = NSAlert()
+        alert.messageText = TXL.f("project.exists.title", "«%@» ya está en el historial.", existing.title)
+        alert.informativeText = TXL.t("project.exists.message", "Si la reemplazas, se pierden los cambios que hiciste en este Mac.")
+        alert.addButton(withTitle: TXL.t("project.exists.keepBoth", "Conservar las dos"))
+        alert.addButton(withTitle: TXL.t("project.exists.replace", "Reemplazar")).hasDestructiveAction = true
+        alert.addButton(withTitle: TXL.t("common.cancel", "Cancelar"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .keepBoth
+        case .alertSecondButtonReturn: return .replace
+        default: return .cancel
+        }
+    }
+
     static func showDamaged(url: URL, error: Error) {
         let alert = NSAlert()
         alert.alertStyle = .warning

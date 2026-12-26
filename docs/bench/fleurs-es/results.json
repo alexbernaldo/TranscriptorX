@@ -1,0 +1,26 @@
+[
+  {
+    "model": "parakeet-ultra",
+    "wer": 2.71,
+    "cer": 1.06,
+    "samples": 350
+  },
+  {
+    "model": "parakeet-tdt-0.6b-v3",
+    "wer": 3.8,
+    "cer": 1.63,
+    "samples": 350
+  },
+  {
+    "model": "cohere-transcribe-2.0-nano (clean)",
+    "wer": 3.15,
+    "cer": 1.59,
+    "samples": 350
+  },
+  {
+    "model": "cohere-transcribe-2.0-nano (verbatim)",
+    "wer": 3.15,
+    "cer": 1.59,
+    "samples": 350
+  }
+]

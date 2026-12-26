@@ -1,25 +1,37 @@
 import Foundation
 
 // MARK: - Transcription Segment (for interactive viewer)
-struct TranscriptionSegment: Identifiable, Codable {
-    let id: UUID
-    var startTime: TimeInterval  // segundos
-    var endTime: TimeInterval
-    var text: String
-    var speaker: Int?            // nil si no hay diarización, 0,1,2... si hay (var: merge #8)
-    var isFavorite: Bool
-    var isDeleted: Bool
-    var originalText: String?    // non-nil after first text edit (stores original)
-    var editHistory: [String]    // previous versions (oldest -> newest)
-    var words: [WordTimestamp]?  // nil = sin datos (JSON antiguo o flag no usado)
+public struct TranscriptionSegment: Identifiable, Codable, Equatable {
+    public let id: UUID
+    public var startTime: TimeInterval  // segundos
+    public var endTime: TimeInterval
+    public var text: String
+    public var speaker: Int?            // nil si no hay diarización, 0,1,2... si hay (var: merge #8)
+    public var isFavorite: Bool
+    public var isDeleted: Bool
+    public var originalText: String?    // non-nil after first text edit (stores original)
+    public var editHistory: [String]    // previous versions (oldest -> newest)
+    public var words: [WordTimestamp]?  // nil = sin datos (JSON antiguo o flag no usado)
+    public var translations: [String: String]? = nil
     
-    struct WordTimestamp: Codable, Equatable {
-        let start: TimeInterval   // segundos
-        let end: TimeInterval
-        let text: String          // incluye el espacio inicial si lo traía el token
+    public struct WordTimestamp: Codable, Equatable {
+        public let start: TimeInterval   // segundos
+        public let end: TimeInterval
+        public let text: String          // incluye el espacio inicial si lo traía el token
+        /// Seguridad del motor (0…1). Solo se guarda en las palabras menos seguras; `nil` = segura o sin dato.
+        public let confidence: Float?
+
+        static let storedConfidenceLimit: Float = 0.8
+
+        public init(start: TimeInterval, end: TimeInterval, text: String, confidence: Float? = nil) {
+            self.start = start
+            self.end = end
+            self.text = text
+            self.confidence = confidence
+        }
     }
     
-    init(id: UUID = UUID(), startTime: TimeInterval, endTime: TimeInterval, text: String, speaker: Int? = nil, isFavorite: Bool = false, isDeleted: Bool = false, originalText: String? = nil, editHistory: [String] = [], words: [WordTimestamp]? = nil) {
+    public init(id: UUID = UUID(), startTime: TimeInterval, endTime: TimeInterval, text: String, speaker: Int? = nil, isFavorite: Bool = false, isDeleted: Bool = false, originalText: String? = nil, editHistory: [String] = [], words: [WordTimestamp]? = nil, translations: [String: String]? = nil) {
         self.id = id
         self.startTime = startTime
         self.endTime = endTime
@@ -30,10 +42,11 @@ struct TranscriptionSegment: Identifiable, Codable {
         self.originalText = originalText
         self.editHistory = editHistory
         self.words = words
+        self.translations = translations
     }
     
     // Backward-compatible decoding: old JSON won't have new fields
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         startTime = try container.decode(TimeInterval.self, forKey: .startTime)
@@ -45,6 +58,7 @@ struct TranscriptionSegment: Identifiable, Codable {
         originalText = try container.decodeIfPresent(String.self, forKey: .originalText)
         editHistory = try container.decodeIfPresent([String].self, forKey: .editHistory) ?? []
         words = try container.decodeIfPresent([WordTimestamp].self, forKey: .words)
+        translations = try container.decodeIfPresent([String: String].self, forKey: .translations)
     }
     
     /// Create a copy with updated text, preserving original and history.
@@ -59,7 +73,8 @@ struct TranscriptionSegment: Identifiable, Codable {
             isDeleted: self.isDeleted,
             originalText: self.originalText,
             editHistory: self.editHistory,
-            words: self.words
+            words: self.words,
+            translations: self.translations
         )
         guard newText != self.text else { return copy }
         if copy.originalText == nil {
@@ -96,6 +111,14 @@ struct TranscriptionResult {
     var showTimestamps: Bool
     /// Speakers were requested but could not be identified (the text is still saved).
     var speakerDetectionError: String?
+    /// Speech heard by the detector that has no text after a second listen; nil when it was not checked.
+    var unheardSpans: [TimeSpan]?
+    /// Audio filters that failed, so the text comes from the audio without them.
+    var failedFilters: [AudioFilter] = []
+    /// Names that the recording already gives, by number of speaker.
+    var speakerNames: [String: String]?
+    /// What the engine says that is spoken; nil when it does not know.
+    var language: String?
     
     init(segments: [TranscriptionSegment] = [], showTimestamps: Bool = true) {
         self.segments = segments
@@ -119,7 +142,7 @@ struct TranscriptionResult {
             
             // Add speaker prefix if diarization is enabled
             if let speaker = segment.speaker {
-                let name = speakerNames?["\(speaker)"] ?? "Hablante \(speaker + 1)"
+                let name = speakerNames?["\(speaker)"] ?? TXL.f("speaker.default", "Hablante %d", speaker + 1)
                 srt += "[\(name)] "
             }
             srt += "\(segment.text)\n\n"
@@ -135,55 +158,12 @@ struct TranscriptionResult {
             vtt += "\(formatVTTTime(segment.startTime)) --> \(formatVTTTime(segment.endTime))\n"
             
             if let speaker = segment.speaker {
-                let name = speakerNames?["\(speaker)"] ?? "Hablante \(speaker + 1)"
+                let name = speakerNames?["\(speaker)"] ?? TXL.f("speaker.default", "Hablante %d", speaker + 1)
                 vtt += "<v \(name)>"
             }
             vtt += "\(segment.text)\n\n"
         }
         return vtt
-    }
-    
-    /// Generate Markdown format with timestamps and speaker labels
-    func toMarkdown(speakerNames: [String: String]? = nil) -> String {
-        var md = "# Transcripción\n\n"
-        
-        // If we don't have segments (e.g., URL transcript / legacy imports), fall back to plain text.
-        if segments.isEmpty {
-            md += plainText.trimmingCharacters(in: .whitespacesAndNewlines)
-            md += "\n"
-            return md
-        }
-        
-        let activeSegments = segments.filter { !$0.isDeleted }
-        let hasSpeakers = activeSegments.contains { $0.speaker != nil }
-        
-        if hasSpeakers {
-            var currentSpeaker: Int? = nil
-            
-            for segment in activeSegments {
-                if segment.speaker != currentSpeaker {
-                    currentSpeaker = segment.speaker
-                    let idx = currentSpeaker ?? 0
-                    let name = speakerNames?["\(idx)"] ?? "Hablante \(idx + 1)"
-                    md += "\n## \(name)\n\n"
-                }
-                
-                if showTimestamps {
-                    md += "**[\(segment.formattedStartTime)]** "
-                }
-                md += segment.text + "\n\n"
-            }
-        } else {
-            // Simple format with timestamps
-            for segment in activeSegments {
-                if showTimestamps {
-                    md += "**[\(segment.formattedStartTime)]** "
-                }
-                md += segment.text + "\n\n"
-            }
-        }
-        
-        return md
     }
     
     private func formatSRTTime(_ seconds: TimeInterval) -> String {
@@ -225,85 +205,6 @@ struct AudioFile: Identifiable {
     }
 }
 
-// MARK: - Model Info
-struct ModelInfo: Identifiable, Hashable {
-    let id: String
-    let name: String           // Nombre amigable
-    let technicalName: String  // Nombre técnico (para info)
-    let size: String
-    let speed: String
-    let quality: Int // 1-5
-    let recommended: Bool
-    let description: String    // Descripción detallada
-    
-    var qualityStars: String {
-        String(repeating: "●", count: quality) + String(repeating: "○", count: 5 - quality)
-    }
-
-    func localizedName(_ appLanguage: AppLanguage) -> String {
-        guard appLanguage == .en else { return name }
-        switch id {
-        case "tiny": return "Ultra Fast"
-        case "base": return "Fast"
-        case "small": return "Balanced"
-        case "medium": return "Precise"
-        case "large-v3-turbo": return "Professional"
-        case "large-v3": return "Maximum Quality"
-        default: return name
-        }
-    }
-
-    func localizedSpeed(_ appLanguage: AppLanguage) -> String {
-        guard appLanguage == .en else { return speed }
-        switch speed {
-        case "Instantáneo": return "Instant"
-        case "Muy rápido": return "Very fast"
-        case "Normal": return "Normal"
-        case "Lento": return "Slow"
-        case "Muy lento": return "Very slow"
-        default: return speed
-        }
-    }
-
-    func localizedDescription(_ appLanguage: AppLanguage) -> String {
-        guard appLanguage == .en else { return description }
-        switch id {
-        case "tiny":
-            return "Fastest option. Ideal for quick tests or very clear audio. It may miss complex words."
-        case "base":
-            return "Good balance between speed and quality. Recommended to start. Works well with clear audio."
-        case "small":
-            return "Better accuracy for most cases. Good for interviews and podcasts with good audio quality."
-        case "medium":
-            return "High accuracy. Ideal for important transcriptions where precision is a priority."
-        case "large-v3-turbo":
-            return "Best available quality with optimized speed. For professional transcriptions and difficult audio."
-        case "large-v2":
-            return "Previous high-quality version. Useful if V3 does not give the expected results."
-        case "large-v3":
-            return "Maximum possible precision. For noisy audio, complex accents, or technical vocabulary."
-        default:
-            return description
-        }
-    }
-    
-    // Vista derivada de ModelCatalog (única fuente de verdad)
-    static var allModels: [ModelInfo] {
-        ModelCatalog.all.map { d in
-            ModelInfo(
-                id: d.id,
-                name: d.displayName,
-                technicalName: d.id,
-                size: ModelStorageService.shared.displaySize(for: d.id),
-                speed: d.scales.speed >= 4 ? "Muy rápido" : (d.scales.speed >= 3 ? "Normal" : "Lento"),
-                quality: d.scales.accuracy,
-                recommended: d.group == .recommended,
-                description: d.subtitle
-            )
-        }
-    }
-}
-
 // MARK: - Settings
 struct TranscriptionSettings: Codable, Equatable {
     var language: String = "auto"             // detect the language by default
@@ -316,7 +217,7 @@ struct TranscriptionSettings: Codable, Equatable {
     var normalize: Bool = false        // EBU R128 normalization
     
     // VAD options
-    var useVAD: Bool = false                   // Enable Voice Activity Detection
+    var useVAD: Bool = true                    // Whisper only hears the speech
     var vadThreshold: Double = 0.6             // VAD threshold (0.5-0.8 recommended)
     var vadMinSilenceDuration: Int = 700       // Min silence to split (ms)
     var vadMinSpeechDuration: Int = 250        // Min speech duration (ms)
@@ -330,6 +231,9 @@ struct TranscriptionSettings: Codable, Equatable {
     var bestOf: Int = 5                        // Best candidates to keep
     var suppressNonSpeech: Bool = true         // Suppress non-speech tokens
     
+    /// Only for Cohere models; `nil` (settings saved by earlier versions) means clean.
+    var transcriptStyle: TranscriptStyle?
+
     // Diarization (speaker detection)
     var enableDiarization: Bool = false        // Enable tinydiarize for speaker turns
     
@@ -343,6 +247,10 @@ struct TranscriptionSettings: Codable, Equatable {
     
     // Context prompt for better accuracy
     var initialPrompt: String = ""             // Initial context prompt
+    /// What the user says of this audio. Never a default: each file has its own.
+    var context: String?
+    /// What the user wrote while it was recorded.
+    var notes: String?
     
     // Export options
     var exportStyle: ExportStyle = .segments
@@ -359,19 +267,18 @@ struct TranscriptionSettings: Codable, Equatable {
     // Presets for different scenarios
     static let lecture = TranscriptionSettings(
         language: "auto",
-        selectedModelId: "large-v3",
+        selectedModelId: "auto",
         useVAD: true,
         vadThreshold: 0.6,
         vadMinSilenceDuration: 700,
         temperature: 0.0,
         suppressNonSpeech: true,
-        enableDiarization: true,
-        initialPrompt: "Academic lecture. Technical vocabulary."
+        enableDiarization: true
     )
     
     static let podcast = TranscriptionSettings(
         language: "auto",
-        selectedModelId: "medium",
+        selectedModelId: "auto",
         useVAD: true,
         vadThreshold: 0.5,
         vadMinSilenceDuration: 500,
@@ -414,62 +321,10 @@ enum ExportFormat: String, CaseIterable {
     case json = "json"
     case avid = "avid"
     
-    var description: String {
-        switch self {
-        case .txt:  return "Texto plano (.txt)"
-        case .srt:  return "Subtítulos SRT (.srt)"
-        case .vtt:  return "Subtítulos VTT (.vtt)"
-        case .md:   return "Markdown (.md)"
-        case .csv:  return "CSV (.csv)"
-        case .html: return "HTML (.html)"
-        case .pdf:  return "PDF (.pdf)"
-        case .docx: return "Word (.docx)"
-        case .json: return "Datos JSON (.json)"
-        case .avid: return "Avid CMX3600 (.avid)"
-        }
-    }
-    
-    func localizedDescription(_ lang: AppLanguage) -> String {
-        switch self {
-        case .txt:  return lang == .es ? "Texto plano (.txt)"    : "Plain Text (.txt)"
-        case .srt:  return lang == .es ? "Subtítulos SRT (.srt)" : "SRT Subtitles (.srt)"
-        case .vtt:  return lang == .es ? "Subtítulos VTT (.vtt)" : "VTT Subtitles (.vtt)"
-        case .md:   return lang == .es ? "Markdown (.md)"        : "Markdown (.md)"
-        case .csv:  return lang == .es ? "Hoja de cálculo (.csv)": "Spreadsheet (.csv)"
-        case .html: return lang == .es ? "Página web (.html)"    : "Web Page (.html)"
-        case .pdf:  return lang == .es ? "Documento PDF (.pdf)"  : "PDF Document (.pdf)"
-        case .docx: return lang == .es ? "Documento Word (.docx)": "Word Document (.docx)"
-        case .json: return lang == .es ? "Datos JSON (.json)"    : "JSON Data (.json)"
-        case .avid: return lang == .es ? "Avid CMX3600 (.avid)"  : "Avid CMX3600 (.avid)"
-        }
-    }
-    
-    var icon: String {
-        switch self {
-        case .txt:  return "doc.text"
-        case .srt:  return "captions.bubble"
-        case .vtt:  return "captions.bubble.fill"
-        case .md:   return "doc.richtext"
-        case .csv:  return "tablecells"
-        case .html: return "globe"
-        case .pdf:  return "doc.text.fill"
-        case .docx: return "doc.fill"
-        case .json: return "curlybraces"
-        case .avid: return "film"
-        }
-    }
-    
-    /// Formats that require timed segments to produce meaningful output
-    var requiresSegments: Bool {
-        switch self {
-        case .srt, .vtt, .avid: return true
-        default: return false
-        }
-    }
 }
 
 // MARK: - Transcription (Saved Item)
-struct Transcription: Identifiable, Codable {
+struct Transcription: Identifiable, Codable, Equatable {
     let id: UUID
     var title: String
     var text: String
@@ -490,6 +345,21 @@ struct Transcription: Identifiable, Codable {
     var modelId: String?
     var engine: String?
     var engineVersion: String?
+    var anomalyDismissed: Bool? = nil
+    /// Voz sin texto tras la segunda escucha.
+    var unheardSpans: [TimeSpan]? = nil
+    /// Versión que se muestra y la otra. `nil` = motor sin versiones o registro anterior.
+    var transcriptStyle: TranscriptStyle? = nil
+    var alternate: TranscriptVersion? = nil
+    /// What the user said of the audio, to transcribe it again with the same.
+    var context: String? = nil
+    /// The recording it comes from, which goes away with the document.
+    var recordingURL: URL? = nil
+    /// Names of known voices that the user has not accepted yet, by number of speaker.
+    var suggestedNames: [String: String]? = nil
+    /// What the user wrote while it was recorded, and the notes that the AI has taken.
+    var ownNotes: String? = nil
+    var meetingNotes: MeetingNotes? = nil
     
     init(
         id: UUID = UUID(),
@@ -508,8 +378,11 @@ struct Transcription: Identifiable, Codable {
         speakerNames: [String: String]? = nil,
         modelId: String? = nil,
         engine: String? = nil,
-        engineVersion: String? = nil
+        engineVersion: String? = nil,
+        anomalyDismissed: Bool? = nil,
+        unheardSpans: [TimeSpan]? = nil
     ) {
+        self.unheardSpans = unheardSpans
         self.modelId = modelId
         self.engine = engine
         self.engineVersion = engineVersion
@@ -527,8 +400,24 @@ struct Transcription: Identifiable, Codable {
         self.aiTags = aiTags
         self.fullTextTranslations = fullTextTranslations
         self.speakerNames = speakerNames
+        self.anomalyDismissed = anomalyDismissed
     }
     
+    /// The same document as another one of the history.
+    func copy(titled title: String) -> Transcription {
+        var copy = Transcription(
+            title: title, text: text, language: language, duration: duration, createdAt: createdAt, isFavorite: isFavorite,
+            sourceURL: sourceURL, segments: segments, aiTitle: aiTitle, aiSummary: aiSummary, aiTags: aiTags,
+            fullTextTranslations: fullTextTranslations, speakerNames: speakerNames, modelId: modelId, engine: engine,
+            engineVersion: engineVersion, anomalyDismissed: anomalyDismissed, unheardSpans: unheardSpans)
+        copy.transcriptStyle = transcriptStyle
+        copy.alternate = alternate
+        copy.context = context
+        copy.ownNotes = ownNotes
+        copy.meetingNotes = meetingNotes
+        return copy
+    }
+
     var formattedDuration: String {
         let minutes = Int(duration) / 60
         let seconds = Int(duration) % 60
@@ -541,7 +430,34 @@ struct Transcription: Identifiable, Codable {
         return formatter.localizedString(for: createdAt, relativeTo: Date())
     }
     
-    var languageDisplayName: String {
-        LocalizationHelpers.languageDisplayName(language)
+    /// Set of translation languages available in fullTextTranslations and segments, sorted alphabetically.
+    var translationLanguages: [String] {
+        var languages = Set<String>()
+        if let full = fullTextTranslations {
+            languages.formUnion(full.keys)
+        }
+        if let segs = segments {
+            for seg in segs {
+                if let trans = seg.translations {
+                    languages.formUnion(trans.keys)
+                }
+            }
+        }
+        return languages.sorted()
+    }
+    
+    /// Returns a copy of self translated to `targetLanguage`.
+    func translated(to targetLanguage: String) -> Transcription {
+        var copy = self
+        let newSegments = segments?.map { seg in
+            var s = seg
+            s.text = seg.translations?[targetLanguage] ?? seg.text
+            s.words = nil
+            return s
+        }
+        copy.segments = newSegments
+        copy.text = fullTextTranslations?[targetLanguage] ?? newSegments?.map(\.text).joined(separator: "\n") ?? self.text
+        copy.language = targetLanguage
+        return copy
     }
 }

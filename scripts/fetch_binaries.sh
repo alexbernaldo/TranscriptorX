@@ -2,7 +2,8 @@
 set -euo pipefail
 
 REPO="alexbernaldo/TranscriptorX"
-TAG="v2.0"
+TAG="v5.0.0"
+SHA256="6460f500a18601193e69c2463863144435e33c07972d79cf42a2118f5147caf2"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="$ROOT/TranscriptorNative/AudioEngine/lib"
 
@@ -13,12 +14,14 @@ command -v gh >/dev/null 2>&1 || {
 
 mkdir -p "$DEST"
 
-echo "Descargando demucs-bundled y deep-filter desde $REPO ($TAG)..."
+echo "Descargando deep-filter desde $REPO ($TAG)..."
+rm -f "$DEST/deep-filter"
 gh release download "$TAG" --repo "$REPO" \
-  --pattern "demucs-bundled" --pattern "deep-filter" \
+  --pattern "deep-filter" \
   --dir "$DEST" --clobber
 
-chmod +x "$DEST/demucs-bundled" "$DEST/deep-filter"
+echo "$SHA256  $DEST/deep-filter" | shasum -a 256 -c - || { rm -f "$DEST/deep-filter"; echo "ERROR: la descarga no es la esperada" >&2; exit 1; }
+chmod +x "$DEST/deep-filter"
 
-echo "Listo. Binarios en $DEST:"
-ls -lh "$DEST/demucs-bundled" "$DEST/deep-filter"
+echo "Listo. Binario en $DEST:"
+ls -lh "$DEST/deep-filter"

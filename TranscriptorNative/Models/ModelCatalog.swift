@@ -4,7 +4,7 @@ import Foundation
 
 /// Motor que ejecuta un modelo. El texto visible (insignia) sale de `badge`.
 enum ModelEngineKind: String, Codable, CaseIterable, Sendable {
-    case whisper, parakeet, nemotron, cohere
+    case whisper, parakeet, nemotron, cohere, omnilingual
 
     /// Insignia de motor en la vista normal: solo el nombre comercial.
     var badge: String {
@@ -13,23 +13,19 @@ enum ModelEngineKind: String, Codable, CaseIterable, Sendable {
         case .parakeet: return "Parakeet"
         case .nemotron: return "Nemotron"
         case .cohere: return "Cohere"
+        case .omnilingual: return "Omnilingual"
         }
     }
 }
 
 enum ModelComputeUnits: String, Codable, Sendable {
     case neuralEngine, cpuAndGPU, cpuOnly
-}
 
-/// Idiomas que admite un motor/modelo.
-enum LanguageSupport: Equatable, Sendable {
-    case any
-    case only(Set<String>)
-
-    func contains(_ code: String) -> Bool {
+    var title: String {
         switch self {
-        case .any: return true
-        case .only(let set): return set.contains(code)
+        case .neuralEngine: return "Neural Engine"
+        case .cpuAndGPU: return "GPU"
+        case .cpuOnly: return "CPU"
         }
     }
 }
@@ -39,13 +35,11 @@ struct EngineCapabilities: Equatable, Sendable {
     var supportsStreaming: Bool
     var supportsWordTimestamps: Bool
     var supportsTranslateToEnglish: Bool
-    var supportedLanguages: LanguageSupport
+    var supportedLanguages: Set<String>
     var isEnglishOnly: Bool
     var computeUnits: ModelComputeUnits
     /// Versión mayor mínima de macOS.
     var minOSMajor: Int
-    /// Duración máxima por llamada (Cohere: 35 s). `nil` = sin límite.
-    var maxChunkSeconds: Double?
 }
 
 /// Abstracción de motor. whisper.cpp se ejecuta hoy como subproceso (`TranscriptionService`);
@@ -59,8 +53,8 @@ enum WhisperCLIEngine: TranscriptionEngine {
     static let kind = ModelEngineKind.whisper
     static let capabilities = EngineCapabilities(
         supportsStreaming: false, supportsWordTimestamps: true, supportsTranslateToEnglish: true,
-        supportedLanguages: .any, isEnglishOnly: false, computeUnits: .neuralEngine,
-        minOSMajor: 14, maxChunkSeconds: nil)
+        supportedLanguages: SpokenLanguages.whisper, isEnglishOnly: false, computeUnits: .cpuAndGPU,
+        minOSMajor: 14)
 }
 
 // MARK: - Descriptor
@@ -97,7 +91,7 @@ struct ModelDescriptor: Identifiable, Equatable, Sendable {
     let nameKey: String, nameDefault: String
     let subtitleKey: String, subtitleDefault: String
     let group: ModelGroup
-    let languages: LanguageSupport
+    let languages: Set<String>
     let capabilities: EngineCapabilities
     let sourceRepo: String
     let license: String
@@ -113,6 +107,14 @@ struct ModelDescriptor: Identifiable, Equatable, Sendable {
     /// Nombre localizado (la UI usa esto; el ID solo con «Mostrar nombres técnicos»).
     var displayName: String { TXL.t(nameKey, nameDefault) }
     var subtitle: String { TXL.t(subtitleKey, subtitleDefault) }
+
+    var languagesText: String {
+        if languages == ["en"] { return TXL.t("models.lang.englishOnly", "Solo inglés") }
+        let count = engine == .whisper
+            ? Set(languages.compactMap { SpokenLanguages.language($0)?.whisperCode }).count
+            : SpokenLanguages.count(languages)
+        return TXL.f("models.lang.count", "%@ idiomas", count.formatted(.number.locale(TXL.locale)))
+    }
 }
 
 // MARK: - Catalog
@@ -122,11 +124,13 @@ enum ModelCatalog {
         "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it",
         "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]
     static let languagesNemotronMultilingual: Set<String> = ["en", "es", "fr", "it", "pt", "de", "zh", "ja"]
+    static let languagesCohere: Set<String> = [
+        "en", "fr", "de", "es", "it", "pt", "nl", "pl", "el", "ar", "ja", "zh", "vi", "ko"]
 
     private static func caps(
         _ base: EngineCapabilities, streaming: Bool? = nil, english: Bool? = nil,
-        languages: LanguageSupport? = nil, minOS: Int? = nil, words: Bool? = nil,
-        translate: Bool? = nil, chunk: Double?? = nil
+        languages: Set<String>? = nil, minOS: Int? = nil, words: Bool? = nil,
+        translate: Bool? = nil
     ) -> EngineCapabilities {
         var c = base
         if let streaming { c.supportsStreaming = streaming }
@@ -135,31 +139,49 @@ enum ModelCatalog {
         if let minOS { c.minOSMajor = minOS }
         if let words { c.supportsWordTimestamps = words }
         if let translate { c.supportsTranslateToEnglish = translate }
-        if let chunk { c.maxChunkSeconds = chunk }
         return c
     }
 
     private static let parakeetBase = EngineCapabilities(
         supportsStreaming: false, supportsWordTimestamps: true, supportsTranslateToEnglish: false,
-        supportedLanguages: .only(languagesParakeetV3), isEnglishOnly: false,
-        computeUnits: .neuralEngine, minOSMajor: 14, maxChunkSeconds: nil)
+        supportedLanguages: languagesParakeetV3, isEnglishOnly: false,
+        computeUnits: .neuralEngine, minOSMajor: 14)
     private static let nemotronBase = EngineCapabilities(
         supportsStreaming: true, supportsWordTimestamps: false, supportsTranslateToEnglish: false,
-        supportedLanguages: .only(languagesNemotronMultilingual), isEnglishOnly: false,
-        computeUnits: .neuralEngine, minOSMajor: 14, maxChunkSeconds: nil)
+        supportedLanguages: languagesNemotronMultilingual, isEnglishOnly: false,
+        computeUnits: .neuralEngine, minOSMajor: 14)
+
+    private static let cohereBase = EngineCapabilities(
+        supportsStreaming: false, supportsWordTimestamps: true, supportsTranslateToEnglish: false,
+        supportedLanguages: languagesCohere, isEnglishOnly: false,
+        computeUnits: .neuralEngine, minOSMajor: 15)
+
+    private static let omnilingualBase = EngineCapabilities(
+        supportsStreaming: false, supportsWordTimestamps: true, supportsTranslateToEnglish: false,
+        supportedLanguages: SpokenLanguages.omnilingual, isEnglishOnly: false,
+        computeUnits: .cpuAndGPU, minOSMajor: 14)
 
     private static func whisper(
         _ id: String, _ nameDefault: String, _ subtitle: String, _ group: ModelGroup,
-        speed: Int, accuracy: Int
+        speed: Int, accuracy: Int,
+        sourceRepo: String = "ggerganov/whisper.cpp",
+        languages: Set<String> = SpokenLanguages.whisperBeforeV3,
+        englishOnly: Bool = false
     ) -> ModelDescriptor {
-        ModelDescriptor(
+        let caps = englishOnly
+            ? caps(WhisperCLIEngine.capabilities, english: true, languages: ["en"])
+            : caps(WhisperCLIEngine.capabilities, languages: languages)
+        return ModelDescriptor(
             id: id, engine: .whisper,
             nameKey: "model.\(id).name", nameDefault: nameDefault,
             subtitleKey: "model.\(id).subtitle", subtitleDefault: subtitle,
-            group: group, languages: .any, capabilities: WhisperCLIEngine.capabilities,
-            sourceRepo: "ggerganov/whisper.cpp", license: "MIT",
+            group: group,
+            languages: englishOnly ? ["en"] : languages,
+            capabilities: caps,
+            sourceRepo: sourceRepo, license: "MIT",
             attribution: nil, scales: ModelScales(speed: speed, accuracy: accuracy),
-            capabilityBadgeKey: nil, capabilityBadgeDefault: nil)
+            capabilityBadgeKey: englishOnly ? "model.badge.englishOnly" : nil,
+            capabilityBadgeDefault: englishOnly ? "Solo inglés" : nil)
     }
 
     /// Todos los modelos conocidos. Las escalas son **orientativas** (no medidas) hasta tener
@@ -167,56 +189,91 @@ enum ModelCatalog {
     static let all: [ModelDescriptor] = [
         // Recomendados
         ModelDescriptor(
-            id: "parakeet-tdt-0.6b-v3", engine: .parakeet,
-            nameKey: "model.parakeet-v3.name", nameDefault: "Rápido",
-            subtitleKey: "model.parakeet-v3.subtitle", subtitleDefault: "Dictado y archivos en idiomas europeos",
-            group: .recommended, languages: .only(languagesParakeetV3), capabilities: parakeetBase,
-            sourceRepo: "FluidInference/parakeet-tdt-0.6b-v3-coreml", license: "CC-BY-4.0",
-            attribution: "NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0), Core ML por FluidInference",
+            id: "parakeet-ultra", engine: .parakeet,
+            nameKey: "model.parakeet-ultra.name", nameDefault: "Rápido",
+            subtitleKey: "model.parakeet-ultra.subtitle", subtitleDefault: "Para el día a día: muy rápido y con pocos errores",
+            group: .recommended, languages: languagesParakeetV3, capabilities: parakeetBase,
+            sourceRepo: "FluidInference/parakeet-ultra-coreml", license: "CC-BY-4.0",
+            attribution: "Parakeet Ultra (moondream), from NVIDIA Parakeet TDT v3 (CC-BY-4.0)",
             scales: ModelScales(speed: 5, accuracy: 4),
             capabilityBadgeKey: "model.badge.neuralEngine", capabilityBadgeDefault: "Neural Engine"),
-        whisper("large-v3-turbo", "Turbo", "La mejor relación entre calidad y velocidad", .recommended, speed: 3, accuracy: 4),
-        whisper("large-v3", "Máxima precisión", "Idiomas poco comunes y conferencias", .recommended, speed: 1, accuracy: 5),
+        ModelDescriptor(
+            id: CohereEngine.nanoId, engine: .cohere,
+            nameKey: "model.cohere-nano.name", nameDefault: "Calidad",
+            subtitleKey: "model.cohere-nano.subtitle", subtitleDefault: "Para conversaciones y reuniones",
+            group: .recommended, languages: languagesCohere, capabilities: cohereBase,
+            sourceRepo: "FluidInference/cohere-transcribe-2.0-nano-coreml", license: "Apache-2.0",
+            attribution: "Cohere Transcribe 2.0 Nano (Apache-2.0), Core ML: FluidInference",
+            scales: ModelScales(speed: 4, accuracy: 5),
+            capabilityBadgeKey: "model.badge.neuralEngine", capabilityBadgeDefault: "Neural Engine"),
+        ModelDescriptor(
+            id: CohereEngine.fullId, engine: .cohere,
+            nameKey: "model.cohere-full.name", nameDefault: "Calidad máxima",
+            subtitleKey: "model.cohere-full.subtitle", subtitleDefault: "Para lo importante, el ruido y las voces lejanas",
+            group: .recommended, languages: languagesCohere, capabilities: cohereBase,
+            sourceRepo: "FluidInference/cohere-transcribe-2.0-coreml", license: "Apache-2.0",
+            attribution: "Cohere Transcribe 2.0 (Apache-2.0), Core ML: FluidInference",
+            scales: ModelScales(speed: 2, accuracy: 5),
+            capabilityBadgeKey: "model.badge.neuralEngine", capabilityBadgeDefault: "Neural Engine"),
+        whisper("large-v3-turbo", "Turbo", "La mejor relación entre calidad y velocidad", .recommended, speed: 3, accuracy: 4,
+                languages: SpokenLanguages.whisper),
+        whisper("large-v3", "Universal", "Idiomas poco comunes y conferencias", .recommended, speed: 1, accuracy: 5,
+                languages: SpokenLanguages.whisper),
+        ModelDescriptor(
+            id: OmnilingualEngine.modelId, engine: .omnilingual,
+            nameKey: "model.omnilingual.name", nameDefault: "Más idiomas",
+            subtitleKey: "model.omnilingual.subtitle", subtitleDefault: "Para los idiomas que los demás no conocen. Escribe sin puntuación",
+            group: .recommended, languages: SpokenLanguages.omnilingual, capabilities: omnilingualBase,
+            sourceRepo: OmnilingualEngine.Version.current.remote.repository, license: "Apache-2.0",
+            attribution: "Omnilingual ASR (Meta, Apache-2.0)",
+            scales: ModelScales(speed: 4, accuracy: 3),
+            capabilityBadgeKey: nil, capabilityBadgeDefault: nil),
         ModelDescriptor(
             id: "nemotron-streaming-multilingual-0.6b", engine: .nemotron,
             nameKey: "model.nemotron-multi.name", nameDefault: "En vivo",
             subtitleKey: "model.nemotron-multi.subtitle", subtitleDefault: "Subtítulos y transcripción mientras grabas",
-            group: .recommended, languages: .only(languagesNemotronMultilingual), capabilities: nemotronBase,
+            group: .recommended, languages: languagesNemotronMultilingual, capabilities: nemotronBase,
             sourceRepo: "FluidInference/Nemotron-3.5-ASR-Streaming-Multilingual-0.6b-CoreML",
-            license: "NVIDIA (ver model card)", attribution: nil,
+            license: "OpenMDW 1.1", attribution: nil,
             scales: ModelScales(speed: 5, accuracy: 3),
             capabilityBadgeKey: "model.badge.realtime", capabilityBadgeDefault: "Tiempo real"),
         // Avanzados
         ModelDescriptor(
-            id: "parakeet-ultra", engine: .parakeet,
-            nameKey: "model.parakeet-ultra.name", nameDefault: "Rápido Plus",
-            subtitleKey: "model.parakeet-ultra.subtitle", subtitleDefault: "Más preciso que Rápido, misma velocidad",
-            group: .advanced, languages: .only(languagesParakeetV3), capabilities: parakeetBase,
-            sourceRepo: "FluidInference/parakeet-ultra-coreml", license: "CC-BY-4.0",
-            attribution: "Parakeet Ultra (moondream), post-entrenamiento de NVIDIA Parakeet TDT v3 (CC-BY-4.0)",
+            id: "parakeet-tdt-0.6b-v3", engine: .parakeet,
+            nameKey: "model.parakeet-v3.name", nameDefault: "Rápido v3",
+            subtitleKey: "model.parakeet-v3.subtitle", subtitleDefault: "La versión anterior de Rápido, con más errores",
+            group: .advanced, languages: languagesParakeetV3, capabilities: parakeetBase,
+            sourceRepo: "FluidInference/parakeet-tdt-0.6b-v3-coreml", license: "CC-BY-4.0",
+            attribution: "NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0), Core ML: FluidInference",
             scales: ModelScales(speed: 5, accuracy: 4),
             capabilityBadgeKey: "model.badge.neuralEngine", capabilityBadgeDefault: "Neural Engine"),
         ModelDescriptor(
             id: "parakeet-tdt-0.6b-v2", engine: .parakeet,
             nameKey: "model.parakeet-v2.name", nameDefault: "Solo inglés",
             subtitleKey: "model.parakeet-v2.subtitle", subtitleDefault: "Máxima calidad en inglés",
-            group: .advanced, languages: .only(["en"]),
-            capabilities: caps(parakeetBase, english: true, languages: .only(["en"])),
+            group: .advanced, languages: ["en"],
+            capabilities: caps(parakeetBase, english: true, languages: ["en"]),
             sourceRepo: "FluidInference/parakeet-tdt-0.6b-v2-coreml", license: "CC-BY-4.0",
-            attribution: "NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0), Core ML por FluidInference",
+            attribution: "NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0), Core ML: FluidInference",
             scales: ModelScales(speed: 5, accuracy: 5),
             capabilityBadgeKey: "model.badge.englishOnly", capabilityBadgeDefault: "Solo inglés"),
         ModelDescriptor(
             id: "nemotron-streaming-en-0.6b", engine: .nemotron,
             nameKey: "model.nemotron-en.name", nameDefault: "En vivo (inglés)",
             subtitleKey: "model.nemotron-en.subtitle", subtitleDefault: "Tiempo real, solo inglés",
-            group: .advanced, languages: .only(["en"]),
-            capabilities: caps(nemotronBase, english: true, languages: .only(["en"])),
+            group: .advanced, languages: ["en"],
+            capabilities: caps(nemotronBase, english: true, languages: ["en"]),
             sourceRepo: "FluidInference/nemotron-speech-streaming-en-0.6b-coreml",
-            license: "NVIDIA (ver model card)", attribution: nil,
+            license: "NVIDIA Open Model License", attribution: nil,
             scales: ModelScales(speed: 5, accuracy: 4),
             capabilityBadgeKey: "model.badge.realtime", capabilityBadgeDefault: "Tiempo real"),
         whisper("medium", "Preciso", "Podcasts", .advanced, speed: 2, accuracy: 4),
+        whisper(
+            "distil-large-v3", "Turbo inglés", "Grabaciones en inglés, más rápido que Universal", .advanced,
+            speed: 4, accuracy: 4,
+            sourceRepo: "distil-whisper/distil-large-v3-ggml",
+            englishOnly: true
+        ),
         whisper("small", "Estándar", "Clases y entrevistas en equipos modestos", .advanced, speed: 3, accuracy: 3),
         whisper("base", "Ligero", "Notas rápidas", .advanced, speed: 4, accuracy: 2),
         whisper("large-v2", "Clásico", "Audios con repeticiones", .advanced, speed: 1, accuracy: 5),
@@ -226,10 +283,10 @@ enum ModelCatalog {
             id: "parakeet-redux", engine: .parakeet,
             nameKey: "model.parakeet-redux.name", nameDefault: "Mini",
             subtitleKey: "model.parakeet-redux.subtitle", subtitleDefault: "Dictado en equipos con poca memoria",
-            group: .experimental, languages: .only(languagesParakeetV3),
+            group: .experimental, languages: languagesParakeetV3,
             capabilities: caps(parakeetBase, minOS: 15),
             sourceRepo: "FluidInference/parakeet-redux-coreml", license: "CC-BY-4.0",
-            attribution: "Parakeet Redux (moondream), reentrenamiento ternario de NVIDIA Parakeet TDT v3 (CC-BY-4.0)",
+            attribution: "Parakeet Redux (moondream), from NVIDIA Parakeet TDT v3 (CC-BY-4.0)",
             scales: ModelScales(speed: 5, accuracy: 3),
             capabilityBadgeKey: "model.badge.neuralEngine", capabilityBadgeDefault: "Neural Engine"),
     ]
@@ -250,7 +307,7 @@ enum ModelCatalog {
             "rapido": "base",
             "equilibrado": "small",
             "profesional": "large-v3-turbo",
-            "maxima calidad": "large-v3"
+            "maxima precision": "large-v3"
         ]
         if let legacyId = legacyMap[q], let d = all.first(where: { $0.id == legacyId }) {
             return d
@@ -308,13 +365,74 @@ enum ModelCatalog {
 
     /// Modelos que pueden asignarse a una tarea (las tareas en vivo solo listan streaming).
     static func eligible(for task: ModelTask, showExperimental: Bool) -> [ModelDescriptor] {
-        visible(showExperimental: showExperimental).filter {
+        if SimpleModels.isOn, task != .liveCaptions { return SimpleModels.all }
+        return visible(showExperimental: showExperimental).filter {
             task == .liveCaptions ? $0.supportsStreaming : !$0.supportsStreaming
         }
     }
 }
 
+// MARK: - Simple mode
+
+/// Ajustes › Modelos › Simple: three models, from the fastest to the most accurate.
+enum SimpleModels {
+    static let ids = [ModelResolver.fastPlus, CohereEngine.nanoId, CohereEngine.fullId]
+    /// For the languages that the chosen one does not hear, and to translate.
+    static let fallbackId = "large-v3"
+    static let key = "models.simple"
+
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+    static var all: [ModelDescriptor] { ids.compactMap(ModelCatalog.descriptor(id:)) }
+
+    /// The name that its authors gave it.
+    static func originalName(of id: String) -> String {
+        switch id {
+        case ModelResolver.fastPlus: return "Parakeet Ultra"
+        case CohereEngine.nanoId: return "Cohere Transcribe 2.0 Nano"
+        case CohereEngine.fullId: return "Cohere Transcribe 2.0"
+        default: return id
+        }
+    }
+
+    /// The first time, new people start in the simple mode; who already used the app keeps seeing every model.
+    static func setUp() {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: key) == nil else { return }
+        defaults.set(isFirstTime(saved: defaults.object(forKey:)), forKey: key)
+    }
+
+    static func isFirstTime(saved: (String) -> Any?) -> Bool {
+        saved("app_ui_language") == nil && saved("transcription_settings") == nil
+    }
+}
+
 // MARK: - Assignment
+
+/// What the bench of the project measured on an M4 Pro (docs/models-eval-results.md, «Medidas de la app»).
+/// A model without measures shows none.
+struct ModelMeasure: Equatable {
+    /// Words right in Spanish, in read sentences (FLEURS).
+    let spanishAccuracy: Int
+    /// Time to transcribe an hour of a meeting, with speakers.
+    let secondsPerHour: Int
+
+    static let all: [String: ModelMeasure] = [
+        "parakeet-ultra": ModelMeasure(spanishAccuracy: 97, secondsPerHour: 16),
+        "parakeet-tdt-0.6b-v3": ModelMeasure(spanishAccuracy: 96, secondsPerHour: 16),
+        CohereEngine.nanoId: ModelMeasure(spanishAccuracy: 97, secondsPerHour: 43),
+        CohereEngine.fullId: ModelMeasure(spanishAccuracy: 98, secondsPerHour: 140),
+        "large-v3": ModelMeasure(spanishAccuracy: 97, secondsPerHour: 273),
+        "base": ModelMeasure(spanishAccuracy: 91, secondsPerHour: 40),
+    ]
+
+    var accuracyText: String { TXL.f("models.measure.accuracy", "%d %% de palabras correctas en español", spanishAccuracy) }
+
+    var speedText: String {
+        secondsPerHour < 90
+            ? TXL.f("models.measure.seconds", "1 h en unos %d s", secondsPerHour)
+            : TXL.f("models.measure.minutes", "1 h en unos %d min", Int((Double(secondsPerHour) / 60).rounded()))
+    }
+}
 
 enum ModelAssignment: Equatable, Codable, Sendable {
     case automatic

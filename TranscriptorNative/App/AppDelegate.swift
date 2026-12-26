@@ -22,11 +22,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             "liveCaptionEnabled": false,   // #11 — subtítulos en pantalla, off por defecto
             "liveCaptionDelay": 2.0,
             "announceLiveSegments": true,
-            "appearanceMode": AppearanceMode.dark.rawValue
+            "appearanceMode": AppearanceMode.system.rawValue
         ])
         DictationPreferences.registerDefaults()
+        TextCleanupPreferences.registerDefaults()
         Self.migrateToAutomaticLanguage()
-        // Dark is the default appearance (spec 3.5); «Sistema» follows macOS.
+        Self.migrateToSpeechDetection()
+        Self.migrateToSystemAppearance()
+        // Follows macOS by default.
         MainActor.assumeIsolated {
             AppearanceMode.apply(AppearanceMode.current)
             DockVisibility.apply()
@@ -68,6 +71,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.bool(forKey: "dictationEnabled") {
             MainActor.assumeIsolated { DictationManager.shared.registerHotKey() }
         }
+        DispatchQueue.global(qos: .utility).async { JobWorkspace.removeLeftovers() }
+        MainActor.assumeIsolated {
+            DictationHistoryStore.shared.startPurgeTimer()
+            DictationReadiness.shared.refresh(after: DictationReadiness.launchDelay)
+        }
 
         // Start persistent folder watchers without requiring Preferences to be opened
         _ = WatchedFoldersManager.shared
@@ -91,7 +99,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     if !library.items.isEmpty { UserDefaults.standard.set(true, forKey: "onboarding.hasHistory") }
                     // Restoration (spec 4.5): the last document, paused; Inicio if it was deleted.
                     if workspace.route == .home, let raw = UserDefaults.standard.string(forKey: "restore.documentId"),
-                       let id = UUID(uuidString: raw), library.document(id) != nil {
+                       let id = UUID(uuidString: raw), library.contains(id) {
                         workspace.open(document: id)
                     }
                     OnboardingState.shared.historyLoaded(count: library.items.count)
@@ -238,9 +246,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let encoded = try? JSONEncoder().encode(saved) { d.set(encoded, forKey: "transcription_settings") }
     }
 
+    /// The app follows macOS by default since 5.0. A saved choice is reset once; later ones stay.
+    static func migrateToSystemAppearance(_ defaults: UserDefaults = .standard) {
+        let key = "migration.systemAppearance"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        defaults.removeObject(forKey: "appearanceMode")
+    }
+
+    /// Whisper invents text in silences, so it only hears speech unless the user turns this off again.
+    private static func migrateToSpeechDetection() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "migration.speechDetection") else { return }
+        d.set(true, forKey: "migration.speechDetection")
+        guard let data = d.data(forKey: "transcription_settings"),
+              var saved = try? JSONDecoder().decode(TranscriptionSettings.self, from: data) else { return }
+        saved.useVAD = true
+        if let encoded = try? JSONEncoder().encode(saved) { d.set(encoded, forKey: "transcription_settings") }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { DictationManager.shared.unregisterHotKey() }   // #13
         CLIServer.shared.stop()
+        DocumentSaver.shared.flush()
         AppLogger.shared.log("Application terminating", category: .app)
     }
 

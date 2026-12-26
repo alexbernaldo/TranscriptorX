@@ -61,6 +61,10 @@ enum DictationPreferences {
             "dictation.autoSubmit": AutoSubmit.off.rawValue,
             "dictation.trailingSpace": true,
             "dictation.removeFillers": true,
+            DictationReadiness.keepReadyKey: true,
+            "dictation.spokenPunctuation": false,
+            "dictation.polishWithAI": false,
+            "dictation.retention": DictationRetention.ephemeral.rawValue,
             "dictation.translate": false,
             "dictation.model": ModelSelection.autoToken,
             "dictation.language": useDefault,
@@ -79,14 +83,37 @@ enum DictationPreferences {
     static var autoSubmit: AutoSubmit { AutoSubmit(rawValue: defaults.string(forKey: "dictation.autoSubmit") ?? "") ?? .off }
     static var trailingSpace: Bool { defaults.bool(forKey: "dictation.trailingSpace") }
     static var removeFillers: Bool { defaults.bool(forKey: "dictation.removeFillers") }
+    public static var spokenPunctuation: Bool { defaults.bool(forKey: "dictation.spokenPunctuation") }
+    public static var polishWithAI: Bool {
+        get { defaults.bool(forKey: "dictation.polishWithAI") }
+        set { defaults.set(newValue, forKey: "dictation.polishWithAI") }
+    }
+    public static var retention: DictationRetention {
+        get {
+            guard let raw = defaults.string(forKey: "dictation.retention"),
+                  let value = DictationRetention(rawValue: raw) else {
+                return .ephemeral
+            }
+            return value
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: "dictation.retention")
+        }
+    }
     static var translate: Bool { defaults.bool(forKey: "dictation.translate") }
     static var overlay: OverlayPosition { OverlayPosition(rawValue: defaults.string(forKey: "dictation.overlay") ?? "") ?? .bottom }
     /// Microphone name, empty for the system default.
     static var microphone: String { defaults.string(forKey: "dictation.microphone") ?? "" }
 
-    static var customWords: [String] {
-        get { defaults.stringArray(forKey: "dictation.customWords") ?? [] }
-        set { defaults.set(newValue, forKey: "dictation.customWords") }
+    /// Language of the last dictation long enough to tell.
+    static var lastLanguage: String? {
+        get { defaults.string(forKey: "dictation.lastLanguage") }
+        set { defaults.set(newValue, forKey: "dictation.lastLanguage") }
+    }
+
+    /// With the language in automatic: the last one dictated or, before the first dictation, the one of the Mac.
+    static var expectedLanguage: String? {
+        lastLanguage ?? LocalizationManager.languageOfTheMac
     }
 
     /// The defaults of Ajustes › Idioma with the dictation overrides on top.
@@ -94,21 +121,21 @@ enum DictationPreferences {
         var settings = QuickSettingsModel.defaultSettings()
         let filesAssignment = ModelAssignment(storage: settings.selectedModelId)
         // Modelo del dictado (Ajustes › Modelos): «auto» se resuelve aquí a un modelo concreto.
-        settings.selectedModelId = TaskModelPreferences.dictationStorage(defaults.string(forKey: "dictation.model"))
-            ?? ModelSelection.autoToken
+        let chosen = SimpleModels.isOn ? nil : TaskModelPreferences.dictationStorage(defaults.string(forKey: "dictation.model"))
+        settings.selectedModelId = chosen ?? ModelSelection.autoToken
         let language = defaults.string(forKey: "dictation.language") ?? useDefault
         if language != useDefault { settings.language = language }
         settings.translate = translate
-        settings = ModelSelection.prepare(settings, task: .dictation, filesAssignment: filesAssignment).settings
+        settings = ModelSelection.prepare(
+            settings, task: .dictation, filesAssignment: filesAssignment, detectedLanguage: expectedLanguage).settings
         settings.translate = translate && !ModelCapabilities.isEnglishOnly(settings.selectedModelId)
         // Speakers make no sense for a dictation and add seconds of work.
         settings.enableDiarization = false
-        // Custom words are given to whisper as context, the way it learns spellings.
-        let words = customWords.filter { !$0.isEmpty }
-        if !words.isEmpty {
-            let vocabulary = words.joined(separator: ", ")
-            settings.initialPrompt = settings.initialPrompt.isEmpty ? vocabulary : settings.initialPrompt + " " + vocabulary
-        }
+        // The filters are for difficult recordings and would delay the text.
+        settings.deepfilter = false
+        settings.isolateVoice = false
+        settings.normalize = false
+        settings.transcriptStyle = removeFillers ? .clean : .literal
         return settings
     }
 }
@@ -160,6 +187,11 @@ struct DictationShortcut: Equatable {
     init(keyCode: UInt32, modifiers: UInt32) {
         self.keyCode = keyCode
         self.modifiers = modifiers
+    }
+
+    /// The same with ⇧, to edit what is selected; nil when it already has it.
+    var forEditing: DictationShortcut? {
+        modifiers & UInt32(shiftKey) != 0 ? nil : DictationShortcut(keyCode: keyCode, modifiers: modifiers | UInt32(shiftKey))
     }
 
     /// «⌃⌥ Espacio», «⌘⇧ D», «F5».
@@ -230,7 +262,7 @@ enum DictationText {
         }
     }
 
-    static func clean(_ text: String, language: String, removeFillers: Bool) -> String {
+    static func clean(_ text: String, language: String, removeFillers: Bool, spokenPunctuation: Bool = false) -> String {
         // Non-speech annotations whisper writes in silences: [BLANK_AUDIO], (music), *laughs*.
         var result = text.replacingOccurrences(of: #"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*"#, with: " ", options: .regularExpression)
         if removeFillers {
@@ -249,8 +281,12 @@ enum DictationText {
             }
             result = collapseStutters(words).joined(separator: " ")
         }
-        result = result.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if spokenPunctuation {
+            result = SpokenPunctuation.apply(result, language: language)
+        } else {
+            result = result.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         // A filler removed at the start leaves «bueno, ...»: capitalise what is now first.
         if removeFillers, let first = result.first, first.isLowercase, text.trimmingCharacters(in: .whitespaces).first?.isUppercase == true {
             result = first.uppercased() + result.dropFirst()
@@ -269,6 +305,77 @@ enum DictationText {
             i = j
         }
         return result
+    }
+}
+
+// MARK: - Local AI Polish
+
+public enum DictationPolisher {
+    public static func polish(
+        _ text: String,
+        language: String,
+        client: (any LocalLLMClient)? = nil,
+        timeout: TimeInterval = 8
+    ) async -> String {
+        let trimmedInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedInput.isEmpty {
+            return text
+        }
+
+        let resolvedClient: (any LocalLLMClient)?
+        if let client {
+            resolvedClient = client
+        } else {
+            // The one of the AI tab, as Settings says.
+            let (provider, model) = await MainActor.run { (AIController.shared.provider, AIController.shared.selectedModel) }
+            resolvedClient = await AISummaryService.shared.client(for: provider, model: model)
+        }
+
+        guard let resolvedClient else {
+            return text
+        }
+
+        let systemPrompt = "You polish dictated text. Fix punctuation, capitalization and obvious recognition errors. Keep the original language, wording and meaning. Output only the text."
+
+        let rawResponse: String? = await withTaskGroup(of: String?.self) { group in
+            group.addTask {
+                do {
+                    return try await resolvedClient.chat(
+                        system: systemPrompt,
+                        user: text,
+                        temperature: 0.0
+                    )
+                } catch {
+                    return nil
+                }
+            }
+            group.addTask {
+                if timeout > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                }
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+
+        guard let rawResponse else {
+            return text
+        }
+
+        let trimmed = rawResponse.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return text
+        }
+
+        let textCount = Double(text.count)
+        let trimmedCount = Double(trimmed.count)
+        if trimmedCount < textCount * 0.5 || trimmedCount > textCount * 1.6 {
+            return text
+        }
+
+        return trimmed
     }
 }
 
@@ -336,6 +443,30 @@ enum DictationInserter {
         case .enter: await pressReturn(command: false)
         case .commandEnter: await pressReturn(command: true)
         }
+    }
+
+    /// Over the text that is selected. It is never sent.
+    static func replaceSelection(with text: String) async {
+        switch DictationPreferences.insertion {
+        case .paste: await pasteThroughClipboard(text)
+        case .type: await type(text)
+        case .copyOnly: copy(text)
+        }
+    }
+
+    /// ⌘C, leaving the clipboard as it was.
+    static func copySelection() async -> String? {
+        let pasteboard = NSPasteboard.general
+        let saved = snapshot(pasteboard), before = pasteboard.changeCount
+        // The keys of the shortcut may still be down.
+        try? await Task.sleep(for: .milliseconds(120))
+        postKey(CGKeyCode(kVK_ANSI_C), flags: .maskCommand)
+        for _ in 0..<10 where pasteboard.changeCount == before { try? await Task.sleep(for: .milliseconds(30)) }
+        guard pasteboard.changeCount != before else { return nil }
+        let text = pasteboard.string(forType: .string)
+        pasteboard.clearContents()
+        if !saved.isEmpty { pasteboard.writeObjects(saved) }
+        return text?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty == nil ? nil : text
     }
 
     static func copy(_ text: String) {

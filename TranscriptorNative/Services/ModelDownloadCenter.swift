@@ -69,6 +69,7 @@ final class ModelDownloadCenter: ObservableObject {
                 ModelStorageService.shared.notifyChanged()
                 AppLogger.shared.log("Model downloaded: \(modelId)", category: .model)
                 JobManager.shared.modelBecameAvailable(modelId)
+                DictationReadiness.shared.refresh()
             } catch is CancellationError {
                 states[modelId] = nil
                 cancelRequested.remove(modelId)

@@ -11,8 +11,7 @@ final class UpdaterModel: NSObject, ObservableObject, SPUUpdaterDelegate {
     @Published private(set) var lastError: String?
     @Published private(set) var lastCheck: Date?
 
-    // Comprobación automática semanal silenciosa (decisión registrada en el plan);
-    // el menú Ayuda fuerza una comprobación manual.
+    // Sparkle comprueba solo cada 24 horas; el menú Ayuda fuerza una comprobación manual.
     private(set) lazy var controller = SPUStandardUpdaterController(
         startingUpdater: true,
         updaterDelegate: self,
@@ -56,16 +55,31 @@ final class UpdaterModel: NSObject, ObservableObject, SPUUpdaterDelegate {
     }
 }
 
+/// `scripts/check_app.sh` opens the whole app under XCTest, with another identifier and an empty home folder.
+enum FullAppCheck {
+    static let isOn = ProcessInfo.processInfo.environment["TX_FULL_APP"] != nil
+
+    /// The settings and the history can only be the ones of the copy.
+    static var isIsolated: Bool {
+        guard let home = ProcessInfo.processInfo.environment["TX_FULL_APP"], home.contains("/Caches/"),
+              Bundle.main.bundleIdentifier?.hasSuffix(".check") == true else { return false }
+        return NSHomeDirectory() == home && TranscriptionStorage.storageDirectory.path.hasPrefix(home + "/")
+            && FileManager.default.homeDirectoryForCurrentUser.path == home
+    }
+}
+
 /// Unit tests run inside the app as their host. Under XCTest the app does not start
 /// (no database, recovery, queue or windows), so tests never touch the user's data.
 @main
 enum AppLauncher {
     static func main() {
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        if FullAppCheck.isOn, !FullAppCheck.isIsolated { exit(1) }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil, !FullAppCheck.isOn {
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
             app.run()
         } else {
+            SimpleModels.setUp()
             TranscriptorApp.main()
         }
     }
@@ -74,7 +88,8 @@ enum AppLauncher {
 struct TranscriptorApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var localizationManager = LocalizationManager()
-    @StateObject private var workspace = WorkspaceState.shared
+    /// Not observed here: each change would draw the menu bar item again, on every screen.
+    private let workspace = WorkspaceState.shared
 
     // Menú de barra (#10)
     @AppStorage("showMenuBarExtra") var showMenuBarExtra = true
@@ -87,7 +102,7 @@ struct TranscriptorApp: App {
                 .environmentObject(workspace)
                 .environmentObject(localizationManager)
                 .environment(\.locale, localizationManager.locale)
-                .tint(TX.Colors.purpleX)
+                .tint(TX.Colors.accentFill)
         }
         .defaultSize(width: TX.Window.initial.width, height: TX.Window.initial.height)
         .windowToolbarStyle(.unified)
@@ -97,7 +112,7 @@ struct TranscriptorApp: App {
         }
 
         // Menú de barra (#10): native menu (spec 6.25).
-        MenuBarExtra(isInserted: $showMenuBarExtra) {
+        MenuBarExtra(isInserted: menuBarItem) {
             MenuBarMenu()
                 .environmentObject(localizationManager)
         } label: {
@@ -109,8 +124,13 @@ struct TranscriptorApp: App {
             SettingsView()
                 .environmentObject(localizationManager)
                 .environment(\.locale, localizationManager.locale)
-                .tint(TX.Colors.purpleX)
+                .tint(TX.Colors.accentFill)
         }
+    }
+
+    /// SwiftUI writes it after every update, even when it is the same.
+    private var menuBarItem: Binding<Bool> {
+        Binding { showMenuBarExtra } set: { if $0 != showMenuBarExtra { showMenuBarExtra = $0 } }
     }
 
     private func exportDiagnostics() {

@@ -79,14 +79,85 @@ final class ExportOptionsTests: XCTestCase {
         XCTAssertEqual(ExportKindOptions.available(for: .avid), [.favoritesOnly, .fps])
         XCTAssertTrue(ExportKindOptions.available(for: .project).isEmpty)
         XCTAssertTrue(ExportKindOptions.available(for: .txt).contains(.style))
+        XCTAssertTrue(ExportKindOptions.available(for: .txt).contains(.paragraphs))
+        XCTAssertTrue(ExportKindOptions.available(for: .md).contains(.paragraphs))
     }
 
     func testOptionsRoundTripThroughCodable() throws {
         var o = ExportKindOptions()
         o.fps = 30
         o.favoritesOnly = true
+        o.paragraphBreaks = false
         let decoded = try JSONDecoder().decode(ExportKindOptions.self, from: JSONEncoder().encode(o))
         XCTAssertEqual(decoded, o)
+    }
+
+    func testFullTranscriptExportHasParagraphs() {
+        let segments = (0..<7).map { i in
+            TranscriptionSegment(
+                startTime: Double(i) * 2.0,
+                endTime: Double(i) * 2.0 + 1.0,
+                text: "Frase \(i + 1).",
+                speaker: 0
+            )
+        }
+        var options = ExportDocument.ExportOptions()
+        options.style = .fullTranscript
+        options.paragraphBreaks = true
+        let transcription = Transcription(
+            title: "Test",
+            text: "",
+            language: "es",
+            duration: 14.0,
+            createdAt: Date(),
+            segments: segments
+        )
+        let doc = ExportDocument.from(transcription: transcription, result: nil, settings: QuickSettingsModel.defaultSettings(), fileName: "Test", options: options)
+        let text = doc.styledText(options: options)
+        let breaks = text.components(separatedBy: "\n\n").count - 1
+        XCTAssertEqual(breaks, 2)
+    }
+
+    func testFullTranscriptWithoutParagraphsIsOneLine() {
+        let segments = (0..<7).map { i in
+            TranscriptionSegment(
+                startTime: Double(i) * 2.0,
+                endTime: Double(i) * 2.0 + 1.0,
+                text: "Frase \(i + 1).",
+                speaker: 0
+            )
+        }
+        var options = ExportDocument.ExportOptions()
+        options.style = .fullTranscript
+        options.paragraphBreaks = false
+        let transcription = Transcription(
+            title: "Test",
+            text: "",
+            language: "es",
+            duration: 14.0,
+            createdAt: Date(),
+            segments: segments
+        )
+        let doc = ExportDocument.from(transcription: transcription, result: nil, settings: QuickSettingsModel.defaultSettings(), fileName: "Test", options: options)
+        let text = doc.styledText(options: options)
+        XCTAssertFalse(text.contains("\n\n"))
+    }
+
+    func testOldExportOptionsDecodeWithParagraphsOn() throws {
+        let jsonWithoutParagraphs = """
+        {
+            "style": "fullTranscript",
+            "grouping": "none",
+            "showSpeakerNames": true,
+            "favoritesOnly": false,
+            "includeTimestamps": true,
+            "useMilliseconds": false,
+            "showEndTimestamp": false,
+            "fps": 25
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(ExportKindOptions.self, from: jsonWithoutParagraphs)
+        XCTAssertTrue(decoded.paragraphBreaks)
     }
 }
 
@@ -99,7 +170,7 @@ final class JobEqualityTests: XCTestCase {
         processing.markProcessing()
         XCTAssertNotEqual(job, processing)
         var progressed = processing
-        progressed.updateProgress(40, message: "")
+        progressed.updateProgress(40)
         XCTAssertNotEqual(processing, progressed)
         XCTAssertEqual(job, job)
     }

@@ -1,0 +1,19 @@
+{
+  "appPeakMemoryMB" : 801.5793151855469,
+  "appVersion" : "5.0.0",
+  "audioSeconds" : 25.0388125,
+  "fillers" : 0,
+  "language" : "es",
+  "modelId" : "parakeet-tdt-0.6b-v3",
+  "phaseSeconds" : {
+    "loadingModel" : 0.08603349998884369,
+    "preprocessing" : 0.05010970833245665,
+    "transcribing" : 0.13224370832904242
+  },
+  "segments" : 8,
+  "speakers" : 0,
+  "toolPeakMemoryMB" : 14.671875,
+  "uncoveredSpeechSeconds" : 0,
+  "wallSeconds" : 0.26845366666384507,
+  "words" : 86
+}

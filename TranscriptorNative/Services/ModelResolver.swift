@@ -31,15 +31,16 @@ struct ModelResolverContext: Sendable {
     var detectedLanguage: String?
     /// Versión que usa «Rápido» en Automático (Ajustes › Modelos › Avanzado: v3 o Ultra).
     var fastModelId: String = ModelResolver.fast
+    /// Three models to choose from (Ajustes › Modelos › Simple).
+    var isSimple = false
 
-    var knownLanguage: String? {
-        if let l = language?.lowercased(), !l.isEmpty, l != "auto" {
-            return String(l.prefix(2))
-        }
-        if let d = detectedLanguage?.lowercased(), !d.isEmpty, d != "auto" {
-            return String(d.prefix(2))
-        }
-        return nil
+    var knownLanguage: String? { language.flatMap(SpokenLanguages.base) ?? detectedLanguage.flatMap(SpokenLanguages.base) }
+
+    /// «Más idiomas» hears the language better than Whisper, or is the only one that does. It cannot translate,
+    /// and the languages of Rápido stay with the models that write the punctuation.
+    var prefersMoreLanguages: Bool {
+        guard !translateToEnglish, let knownLanguage, !ModelCatalog.languagesParakeetV3.contains(knownLanguage) else { return false }
+        return SpokenLanguages.language(knownLanguage)?.isBetterInOmnilingual == true
     }
 
     var hasInstalledWhisper: Bool {
@@ -81,12 +82,16 @@ struct ModelResolution: Equatable, Sendable {
 enum ModelResolver {
     // IDs técnicos usados por las reglas automáticas.
     static let fast = "parakeet-tdt-0.6b-v3"
+    static let fastPlus = "parakeet-ultra"
     static let turbo = "large-v3-turbo"
     static let live = "nemotron-streaming-multilingual-0.6b"
     static let liveEnglish = "nemotron-streaming-en-0.6b"
 
     /// Mejor Whisper instalado, de más a menos preciso: último recurso cuando falta el deseado.
     static let whisperFallbackOrder = ["large-v3", "large-v3-turbo", "large-v2", "medium", "small", "base", "tiny"]
+
+    /// Turbo tells the language as well as the largest model and loads sooner.
+    static let languageProbeOrder = [turbo] + whisperFallbackOrder.filter { $0 != turbo }
 
     static func incompatibility(of m: ModelDescriptor, task: ModelTask, in ctx: ModelResolverContext) -> ModelIncompatibility? {
         if ctx.osMajor < m.minOS { return .needsOS(m.minOS) }
@@ -109,10 +114,14 @@ enum ModelResolver {
                                 in ctx: ModelResolverContext) -> ModelDescriptor? {
         func byId(_ id: String) -> ModelDescriptor? { ModelCatalog.descriptor(id: id) }
         let fast = ctx.fastModelId
+        let universal = ctx.prefersMoreLanguages
+            ? OmnilingualEngine.modelId : ctx.isSimple ? SimpleModels.fallbackId : turbo
         func pickFiles() -> ModelDescriptor? {
+            // In the simple mode the user has chosen a model, and this is the one for when it cannot be used.
+            guard !ctx.isSimple else { return byId(universal) }
             if let _ = ctx.knownLanguage {
                 let fastOK = byId(fast).map { incompatibility(of: $0, task: .files, in: ctx) == nil } ?? false
-                return fastOK ? byId(fast) : byId(turbo)
+                return fastOK ? byId(fast) : byId(universal)
             }
 
             // Idioma desconocido:
@@ -128,8 +137,9 @@ enum ModelResolver {
         case .files, .recording:
             return pickFiles()
         case .dictation:
-            // Turbo sigue siendo el modelo de fábrica del dictado; Rápido es una sugerencia opcional.
-            return byId(turbo)
+            // Rápido se queda cargado en la app y pega al momento con menos memoria que Whisper.
+            let fastOK = byId(fast).map { incompatibility(of: $0, task: .dictation, in: ctx) == nil } ?? false
+            return fastOK ? byId(fast) : byId(universal)
         case .liveCaptions:
             if let m = byId(live), incompatibility(of: m, task: .liveCaptions, in: ctx) == nil { return m }
             if ctx.knownLanguage == "en" { return byId(liveEnglish) }
@@ -180,7 +190,7 @@ enum ModelResolver {
     }
 
     /// Cadena de fallback cuando falta el modelo deseado.
-    /// Dictado: Turbo → Rápido → modelo de archivos. Resto: Turbo → Rápido → cualquier Whisper instalado.
+    /// Dictado: Turbo → Rápido → modelo de archivos. Resto: Turbo → Rápido → cualquier Whisper instalado → Más idiomas.
     private static func fallbackInstalled(task: ModelTask, excluding: String, filesAssignment: ModelAssignment,
                                           _ ctx: ModelResolverContext) -> ModelDescriptor? {
         if task == .liveCaptions {
@@ -190,6 +200,7 @@ enum ModelResolver {
         if task == .dictation, case .model(let id) = filesAssignment { chain.append(id) }
         chain.append(fast)
         chain.append(contentsOf: whisperFallbackOrder)
+        chain.append(OmnilingualEngine.modelId)
         var seen = Set<String>([excluding])
         for id in chain where seen.insert(id).inserted {
             if let m = usable(id, task: task, ctx) { return m }
@@ -206,8 +217,7 @@ enum ModelNoticeText {
         let to = ModelCatalog.descriptor(id: used)?.displayName ?? used
         switch reason {
         case .language:
-            let code = String((language ?? "").prefix(2))
-            let name = TXFormat.languageName(code)
+            let name = TXFormat.languageName(language ?? "")
             let inline = TXL.isSpanish ? name.lowercased() : name
             return TXL.f("models.notice.language", "%@ no admite %@. Esta transcripción usará %@.", from, inline, to)
         case .translateNeedsWhisper:

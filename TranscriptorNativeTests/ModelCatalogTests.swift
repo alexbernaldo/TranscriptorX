@@ -62,20 +62,35 @@ final class ModelResolverTests: XCTestCase {
         XCTAssertEqual(r.notice, .noLiveModel(language: "ru"))
     }
 
-    func testDictationChainTurboThenFastThenFilesModel() {
-        XCTAssertEqual(ModelResolver.resolve(task: .dictation, assignment: .automatic, in: ctx()).model?.id, ModelResolver.turbo)
-        let noTurbo = all.subtracting([ModelResolver.turbo])
-        XCTAssertEqual(ModelResolver.resolve(task: .dictation, assignment: .automatic, in: ctx(installed: noTurbo)).model?.id, ModelResolver.fast)
+    func testDictationUsesFastAndFallsBackToTurbo() {
+        for lang in ["es", "auto"] {
+            XCTAssertEqual(ModelResolver.resolve(task: .dictation, assignment: .automatic, in: ctx(lang: lang)).model?.id, ModelResolver.fast)
+        }
+        XCTAssertEqual(ModelResolver.resolve(task: .dictation, assignment: .automatic, in: ctx(lang: "ja")).model?.id, ModelResolver.turbo)
+        XCTAssertEqual(
+            ModelResolver.resolve(task: .dictation, assignment: .automatic, in: ctx(lang: "es", translate: true)).model?.id, ModelResolver.turbo)
+        let noFast = all.subtracting([ModelResolver.fast])
+        XCTAssertEqual(ModelResolver.resolve(task: .dictation, assignment: .automatic, in: ctx(installed: noFast)).model?.id, ModelResolver.turbo)
         let onlySmall: Set<String> = ["small"]
         let r = ModelResolver.resolve(task: .dictation, assignment: .automatic, filesAssignment: .model("small"), in: ctx(installed: onlySmall))
         XCTAssertEqual(r.model?.id, "small")
-        XCTAssertEqual(r.needsDownload?.id, ModelResolver.turbo)
+        XCTAssertEqual(r.needsDownload?.id, ModelResolver.fast)
     }
 
     func testFastVersionPreferenceSwapsRapidoForUltra() {
         var c = ctx(lang: "es")
         c.fastModelId = "parakeet-ultra"
         XCTAssertEqual(ModelResolver.resolve(task: .files, assignment: .automatic, in: c).model?.id, "parakeet-ultra")
+    }
+
+    func testUltraIsTheFastVersionWhenInstalledUnlessTheUserChose() {
+        XCTAssertEqual(ModelEngineSettings.fastModelId(saved: nil, ultraInstalled: true), ModelResolver.fastPlus)
+        XCTAssertEqual(ModelEngineSettings.fastModelId(saved: nil, ultraInstalled: false), ModelResolver.fast)
+        XCTAssertEqual(ModelEngineSettings.fastModelId(saved: ModelResolver.fast, ultraInstalled: true), ModelResolver.fast)
+    }
+
+    func testAutomaticStaysWithParakeetWithCohereInstalled() {
+        XCTAssertEqual(ModelResolver.resolve(task: .files, assignment: .automatic, in: ctx(lang: "es")).model?.engine, .parakeet)
     }
 
     // MARK: Explícito
@@ -129,6 +144,24 @@ final class ModelResolverTests: XCTestCase {
         XCTAssertEqual(ModelResolver.incompatibility(of: bumped, task: .files, in: ctx(os: 14)), .needsOS(15))
         XCTAssertTrue(ModelCatalog.visible(showExperimental: false).contains { $0.id == m.id })
     }
+
+    func testResolverNeverPicksDistil() {
+        for lang in ["auto", "en", "es", nil] {
+            let r = ModelResolver.resolve(task: .files, assignment: .automatic, in: ctx(installed: all.union(["distil-large-v3"]), lang: lang))
+            XCTAssertNotEqual(r.model?.id, "distil-large-v3")
+        }
+    }
+
+    func testExplicitDistilResolves() {
+        let installedWithDistil = all.union(["distil-large-v3"])
+        let rEN = ModelResolver.resolve(task: .files, assignment: .model("distil-large-v3"), in: ctx(installed: installedWithDistil, lang: "en"))
+        XCTAssertEqual(rEN.model?.id, "distil-large-v3")
+        XCTAssertNil(rEN.notice)
+
+        let rES = ModelResolver.resolve(task: .files, assignment: .model("distil-large-v3"), in: ctx(installed: installedWithDistil, lang: "es"))
+        XCTAssertNotEqual(rES.model?.id, "distil-large-v3")
+        XCTAssertEqual(rES.notice, .incompatible(requested: "distil-large-v3", used: ModelResolver.fast, reason: .language))
+    }
 }
 
 final class ModelCatalogTests: XCTestCase {
@@ -173,8 +206,9 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(ModelCatalog.descriptor(matching: "Turbo")?.id, "large-v3-turbo")
         XCTAssertEqual(ModelCatalog.descriptor(matching: "MÁXIMA PRECISION")?.id, "large-v3")
         XCTAssertEqual(ModelCatalog.descriptor(matching: "Large-V3-Turbo")?.id, "large-v3-turbo")
-        XCTAssertEqual(ModelCatalog.descriptor(matching: "Rápido")?.id, "parakeet-tdt-0.6b-v3")
-        XCTAssertEqual(ModelCatalog.descriptor(matching: "rapido")?.id, "parakeet-tdt-0.6b-v3")
+        XCTAssertEqual(ModelCatalog.descriptor(matching: "Universal")?.id, "large-v3")
+        XCTAssertEqual(ModelCatalog.descriptor(matching: "Rápido")?.id, "parakeet-ultra")
+        XCTAssertEqual(ModelCatalog.descriptor(matching: "rapido v3")?.id, "parakeet-tdt-0.6b-v3")
         XCTAssertEqual(ModelCatalog.descriptor(matching: "Ligero")?.id, "base")
         // Nombres legados
         XCTAssertEqual(ModelCatalog.descriptor(matching: "Ultra Rápido")?.id, "tiny")
@@ -225,6 +259,35 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(ModelAssignment(storage: nil), .automatic)
         XCTAssertEqual(ModelAssignment(storage: "auto"), .automatic)
         XCTAssertEqual(ModelAssignment(storage: ModelAssignment.model("base").storage), .model("base"))
+    }
+
+    func testCohereNeedsMacOS15AndDoesNotTranslate() {
+        for id in [CohereEngine.nanoId, CohereEngine.fullId] {
+            let model = ModelCatalog.descriptor(id: id)!
+            XCTAssertEqual(ModelResolver.incompatibility(
+                of: model, task: .files, in: ModelResolverContext(installed: [id], osMajor: 14, language: "es")), .needsOS(15))
+            XCTAssertEqual(ModelResolver.incompatibility(
+                of: model, task: .files,
+                in: ModelResolverContext(installed: [id], osMajor: 15, language: "es", translateToEnglish: true)), .translateNeedsWhisper)
+        }
+    }
+
+    func testDistilIsEnglishOnlyAndUsesItsRepo() {
+        guard let desc = ModelCatalog.descriptor(id: "distil-large-v3") else {
+            XCTFail("Missing distil-large-v3 descriptor in ModelCatalog")
+            return
+        }
+        XCTAssertEqual(desc.sourceRepo, "distil-whisper/distil-large-v3-ggml")
+        XCTAssertTrue(desc.isEnglishOnly)
+        XCTAssertEqual(desc.languages, ["en"])
+        XCTAssertEqual(desc.capabilities.supportedLanguages, ["en"])
+        XCTAssertEqual(desc.capabilityBadgeKey, "model.badge.englishOnly")
+        XCTAssertEqual(desc.capabilityBadgeDefault, "Solo inglés")
+
+        let available = TranscriptionService.availableModels.first { $0.id == "distil-large-v3" }
+        XCTAssertNotNil(available)
+        XCTAssertEqual(available?.downloadURL, "https://huggingface.co/distil-whisper/distil-large-v3-ggml/resolve/main/ggml-distil-large-v3.bin")
+        XCTAssertEqual(available?.coreMLSupported, false)
     }
 }
 

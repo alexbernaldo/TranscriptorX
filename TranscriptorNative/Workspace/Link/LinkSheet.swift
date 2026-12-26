@@ -13,6 +13,7 @@ struct LinkSheet: View {
     @ObservedObject private var jobs = JobManager.shared
     @StateObject private var quick = QuickSettingsModel(syncsWithDefaults: true)
     @State private var link = ""
+    @State private var context = ""
     @State private var method: URLJobMethod = .audio
     @State private var jobId: UUID?
     @FocusState private var fieldFocused: Bool
@@ -35,9 +36,9 @@ struct LinkSheet: View {
                 .foregroundStyle(TX.Colors.textPrimary)
             if fromScheme && job == nil {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "info.circle").foregroundStyle(TX.Colors.info).accessibilityHidden(true)
+                    Image(systemName: "info.circle").foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
                     Text(TXL.t("link.fromScheme", "Enlace recibido desde otra aplicación. Revísalo antes de continuar."))
-                        .font(.system(size: 12)).foregroundStyle(TX.Colors.textPrimary)
+                        .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)
                 }
             }
             if let job, job.status != .failed {
@@ -93,11 +94,11 @@ struct LinkSheet: View {
             }
             if !trimmed.isEmpty && !isValid {
                 Text(TXL.t("link.invalid", "Esto no parece un enlace"))
-                    .font(.system(size: 12))
+                    .font(TX.Typography.secondary)
                     .foregroundStyle(TX.Colors.error)
             } else if isValid {
                 Text(originLine)
-                    .font(.system(size: 12))
+                    .font(TX.Typography.secondary)
                     .foregroundStyle(TX.Colors.textSecondary)
             }
             if isYouTube {
@@ -107,16 +108,24 @@ struct LinkSheet: View {
                 }
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
-                .font(.system(size: 13))
+                .font(TX.Typography.ui)
                 Text(method == .subtitles
                      ? TXL.t("link.method.subtitles.help", "Más rápido; sin marcas de tiempo por segmento. Si el vídeo no tiene subtítulos, se transcribirá el audio.")
                      : TXL.t("link.method.audio.help", "Descarga el audio y lo transcribe en este Mac."))
-                    .font(.system(size: 11))
+                    .font(TX.Typography.secondary)
                     .foregroundStyle(TX.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !(isYouTube && method == .subtitles) {
-                QuickSettingsRow(model: quick, compact: true)
+                QuickSettingsRow(model: quick)
+                HStack(spacing: TX.Space.s8) {
+                    ContextButton(context: $context, audioName: isValid ? trimmed : TXL.t("link.field", "Enlace"), settings: quick.settings)
+                        .fixedSize()
+                    Text(context.replacingOccurrences(of: "\n", with: " "))
+                        .font(TX.Typography.secondary)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                        .lineLimit(1)
+                }
             }
         }
     }
@@ -136,7 +145,7 @@ struct LinkSheet: View {
         let p = JobPresentation(job)
         return VStack(alignment: .leading, spacing: 8) {
             Text(trimmed)
-                .font(.system(size: 12, design: .monospaced))
+                .font(TX.Typography.technical)
                 .foregroundStyle(TX.Colors.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -144,11 +153,11 @@ struct LinkSheet: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(TX.Colors.warning).accessibilityHidden(true)
                     Text(TXL.t("link.notice.noSubtitles.text", "Este vídeo no tiene subtítulos. Se transcribirá el audio en tu Mac."))
-                        .font(.system(size: 12)).foregroundStyle(TX.Colors.textPrimary)
+                        .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)
                 }
             }
             Text(p.statusLine)
-                .font(.system(size: 13).monospacedDigit())
+                .font(TX.Typography.ui.digits)
                 .foregroundStyle(TX.Colors.textPrimary)
             if let kind = p.progress { TXProgressLine(kind: kind) }
         }
@@ -193,6 +202,8 @@ struct LinkSheet: View {
             jobs.changeLink(jobId: failed, to: trimmed)
             return
         }
-        jobId = jobs.enqueueLink(trimmed, method: m, settings: quick.settings, presetName: quick.presetTitle)
+        var settings = quick.settings
+        settings.context = context.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        jobId = jobs.enqueueLink(trimmed, method: m, settings: settings, presetName: quick.presetTitle)
     }
 }

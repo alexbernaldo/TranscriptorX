@@ -1,16 +1,16 @@
 # Transcriptor X · Especificación de diseño
 
-Oct 10, 2026 · @Alejandro Bernaldo de Quirós Gómez
+10 de octubre de 2026
 
 ## 1. Dirección creativa y decisiones principales
 
-Transcriptor X se presenta como una mesa de trabajo oscura y silenciosa en la que el morado eléctrico señala solo lo que está vivo: la palabra que suena, el elemento seleccionado, la acción principal y la marca. Todo lo demás es gris, texto y espacio.
+Transcriptor X se presenta como una mesa de trabajo silenciosa en la que el naranja señala solo lo que está vivo: la palabra que suena, lo que avanza o se graba, la acción principal y la marca. Todo lo demás es gris, texto y espacio.
 
 **Concepto: «De la señal a la línea».** El sonido entra fragmentado y sale convertido en una línea continua de texto. El símbolo, la animación de apertura, el indicador de dictado y la cápsula de subtítulos repiten esa idea: fragmentos que se ordenan hasta formar una línea.
 
 **Reglas globales** (valen para todas las pantallas y no se repiten después):
 
-1. El morado es estado. En reposo ocupa menos del 5 % de la superficie de la ventana: botón principal, anillo de foco, selección y símbolo. Nunca rellena fondos grandes ni forma gradientes.
+1. El naranja es estado y aparece en siete sitios: botón principal (uno por pantalla), cabezal del reproductor, palabra que suena y su tiempo, progreso, nivel de audio, interruptores y foco del sistema, y el símbolo. La selección es neutra. Nunca rellena fondos grandes ni forma gradientes.
 2. El texto es la interfaz. La transcripción ocupa una columna de 680 pt como máximo, a 15/24 pt. Los controles retroceden a 13 pt y a grises.
 3. Una ventana, tres regiones: Historial a la izquierda, área de trabajo en el centro e inspector a la derecha solo cuando se pide. Las tareas puntuales usan sheets; lo que ocurre fuera de la ventana usa paneles flotantes que no roban el foco.
 4. Lo técnico se traduce a consecuencias. El usuario ve «Recuperar trabajos», no WAL; «Modelo en reposo», no descarga de memoria; «Acelerado por Neural Engine» aparece solo en la gestión de modelos.
@@ -27,8 +27,8 @@ Transcriptor X se presenta como una mesa de trabajo oscura y silenciosa en la qu
 | Grabación | Popover desde la barra de herramientas y panel flotante durante la captura | La grabación continúa aunque el usuario cambie de aplicación |
 | Exportación | Sheet con formatos a la izquierda y opciones del formato elegido a la derecha | Nunca se ven opciones incompatibles |
 | IA, traducción, hablantes | Pestañas del inspector junto al documento | Se consultan mientras se lee y se edita |
-| Ajustes | Ventana de Ajustes con barra lateral, estilo Ajustes del Sistema | Once secciones no caben en pestañas de barra de herramientas |
-| Apariencia | Oscura por defecto; opción Sistema, Oscura o Clara | La identidad se define en oscuro; la clara es una traducción, no otra marca |
+| Ajustes | Ventana de Ajustes con barra lateral, estilo Ajustes del Sistema | Doce secciones, en tres grupos, no caben en pestañas de barra de herramientas |
+| Apariencia | Sistema por defecto; opción Oscura o Clara | Las dos tienen el mismo peso y el mismo contraste mínimo |
 
 Los supuestos funcionales que condicionan el diseño se listan en la sección 12.
 
@@ -52,7 +52,7 @@ Retícula de 32 × 32 unidades. Trazo de 4 unidades, remates redondos, sin relle
 - Caja óptica: el símbolo ocupa de 5 a 27 en ambos ejes (22 unidades); el margen interior de 5 unidades queda dentro de la retícula para que el símbolo se centre ópticamente en cualquier contenedor.
 - Ángulo único: 45°. No hay curvas salvo los remates.
 
-**Color del símbolo sobre oscuro:** trazo A en Texto principal `#EDEBF2`; fragmentos de B en Morado 300 `#B9A9FF` al 70 %; tramo continuo de B en Morado X `#7C5CFF`. Sobre claro: A en `#1A1820`, fragmentos en `#6847EF` al 55 %, tramo continuo en `#6847EF`.
+**Color del símbolo sobre oscuro:** trazo A en Texto principal `#ECECEC`; fragmentos de B en Naranja 300 `#FFB07A` al 70 %; tramo continuo de B en Naranja X `#FF5E00`. Sobre claro: A en `#1A1A1A`, fragmentos en `#CC4B00` al 55 %, tramo continuo en `#CC4B00`.
 
 **Versión monocroma:** todo en un solo color al 100 %. Los fragmentos mantienen su forma; la diferencia entre fragmento y línea la da la geometría, no el color.
 
@@ -62,13 +62,13 @@ Retícula de 32 × 32 unidades. Trazo de 4 unidades, remates redondos, sin relle
 
 - Composición horizontal: símbolo + nombre «Transcriptor X». Altura del símbolo = 1,3 × altura de mayúscula del texto. Separación símbolo-texto = 0,4 × altura del símbolo. Alineación: centro vertical del símbolo con la mitad de la altura de mayúscula.
 - Tipografía de marca: Inter Display SemiBold (licencia OFL), tracking −1 %. No se usa SF Pro en el logotipo porque su licencia limita el uso a interfaces de plataformas Apple; dentro de la app la tipografía sí es SF Pro.
-- La «X» del nombre va en el mismo peso y color que el resto. El símbolo ya carga el morado; repetirlo en la letra resta.
+- La «X» del nombre va en el mismo peso y color que el resto. El símbolo ya carga el naranja; repetirlo en la letra resta.
 - Versión compacta: solo el símbolo. Se usa en Dock, barra de menús, Acerca de y animación de apertura.
 - Fondos: oscuro (colores de 2.1), claro (colores claros de 2.1), monocromo blanco o negro para impresión y relieves.
 
 **Área de protección:** 0,25 × altura del símbolo en los cuatro lados, tanto en el símbolo solo como en el logotipo.
 
-**Usos incorrectos:** rotar el símbolo (deja de leerse la dirección de la señal); invertir qué trazo está fragmentado; añadir fragmentos al trazo A; usar el morado en el trazo A; aplicar sombras, brillos o neón; poner el símbolo sobre fotografía; estirar o cambiar el grosor fuera de la regla de tamaños pequeños; encerrar el símbolo en un círculo.
+**Usos incorrectos:** rotar el símbolo (deja de leerse la dirección de la señal); invertir qué trazo está fragmentado; añadir fragmentos al trazo A; usar el naranja en el trazo A; aplicar sombras, brillos o neón; poner el símbolo sobre fotografía; estirar o cambiar el grosor fuera de la regla de tamaños pequeños; encerrar el símbolo en un círculo.
 
 ### 2.3 Icono de aplicación (Dock)
 
@@ -81,7 +81,7 @@ Retícula de 32 × 32 unidades. Trazo de 4 unidades, remates redondos, sin relle
 
 ### 2.4 Símbolo de la barra de menús
 
-- Imagen de plantilla (template) monocroma, lienzo de 18 × 18 pt, símbolo de 16 × 16 pt, trazo de 2 pt, versión reducida (un fragmento + tramo continuo). macOS la colorea según el fondo de la barra; no depende del morado.
+- Imagen de plantilla (template) monocroma, lienzo de 18 × 18 pt, símbolo de 16 × 16 pt, trazo de 2 pt, versión reducida (un fragmento + tramo continuo). macOS la colorea según el fondo de la barra; no depende del naranja.
 - Estados del elemento de la barra:
   - Reposo: símbolo solo.
   - Grabando: símbolo + tiempo transcurrido en cifras tabulares, «12:04».
@@ -99,92 +99,75 @@ Retícula de 32 × 32 unidades. Trazo de 4 unidades, remates redondos, sin relle
 
 ## 3. Sistema de diseño
 
-El sistema tiene un solo color de acento (`#7C5CFF`), cuatro niveles de gris con un leve matiz violeta y una tipografía de sistema. Cada token se define en oscuro (referencia) y en claro (traducción).
+El sistema tiene un solo color de acento (`#FF5E00`), cuatro niveles de gris y una tipografía de sistema. Cada token se define en oscuro (referencia) y en claro (traducción).
 
 ### 3.1 Color
 
-El color de acento de la app (AccentColor del catálogo de recursos) es `#7C5CFF`; así el anillo de foco, los toggles y la selección nativa heredan el morado sin código extra.
+El color de acento de la app es `#FF5E00`. Los grises son neutros, sin matiz.
 
 **Superficies y líneas**
 
 | Token | Oscuro | Claro | Uso |
 | --- | --- | --- | --- |
-| bg.window | `#141319` | `#FFFFFF` | Área de trabajo y editor |
-| bg.sidebar | Material de barra lateral + `#100F14` al 88 % | `#F1EFF5` al 92 % | Historial. Con Reducir transparencia: color al 100 % |
-| bg.surface | `#1B1A22` | `#F7F6FA` | Reproductor, cabeceras, campos |
-| bg.elevated | `#23212C` | `#FFFFFF` + sombra | Popovers, sheets, menús propios |
-| bg.control | `#2C2A37` | `#E9E7F0` | Botones secundarios, segmentados |
-| bg.hover | blanco al 5 % | negro al 4 % | Hover de filas y botones sin borde |
-| bg.pressed | blanco al 9 % | negro al 8 % | Pulsado |
-| separator | `#2A2833` | `#E2E0E8` | Líneas de 1 px entre regiones |
-| border | `#34313F` | `#D6D3DF` | Contorno de campos y contenedores |
-| border.strong | `#4A4658` | `#B9B5C6` | Hover de campos |
+| bgWindow | `#1A1A1A` | `#FFFFFF` | Área de trabajo y editor |
+| bgSidebar | `#161616` al 88 % | `#F0F0F0` al 92 % | Historial antes de macOS 26; desde macOS 26, material del sistema |
+| bgSurface | `#212121` | `#F6F6F6` | Reproductor antes de macOS 26, cabeceras, campos |
+| bgElevated | `#292929` | `#FFFFFF` + sombra | Popovers, sheets, menús propios |
+| bgControl | `#333333` | `#E8E8E8` | Botones secundarios |
+| bgControlHover | `#3C3C3C` | `#DEDEDE` | Su hover |
+| bgHover · bgPressed | blanco al 5 % · 9 % | negro al 4 % · 8 % | Filas y botones sin relleno |
+| selectionRow | blanco al 10 % | negro al 10 % | Fila seleccionada; sin foco, 6 % y 5 % |
+| separator · border | `#2E2E2E` · `#3D3D3D` | `#E2E2E2` · `#D0D0D0` | Líneas entre regiones · contornos |
+| borderStrong | `#6A6A6A` | `#8C8C8C` | Contornos que deben verse (3:1), como la zona de arrastre |
 
 **Texto**
 
 | Token | Oscuro | Claro | Uso |
 | --- | --- | --- | --- |
-| text.primary | `#EDEBF2` | `#1A1820` | Transcripción, títulos, valores |
-| text.secondary | `#A9A5B5` | `#5C5868` | Metadatos, etiquetas de controles |
-| text.tertiary | `#848094` | `#6E6A7B` | Timestamps y pistas, solo sobre bg.window o bg.sidebar |
-| text.disabled | `#5A5766` | `#A8A4B4` | Controles desactivados (no requiere contraste) |
-| text.onAccent | `#FFFFFF` | `#FFFFFF` | Texto sobre botón principal |
+| textPrimary | `#ECECEC` | `#1A1A1A` | Transcripción, títulos, valores, favoritos, botones sin borde |
+| textSecondary | `#ABABAB` | `#565656` | Metadatos, etiquetas de controles |
+| textTertiary | `#939393` | `#666666` | Tiempos y pistas. Nunca sobre bgControl ni sobre una fila seleccionada |
+| textDisabled | `#6B6B6B` | `#A3A3A3` | Controles desactivados |
 
-**Morado**
+**Naranja**
 
 | Token | Valor | Uso |
 | --- | --- | --- |
-| purple.X | `#7C5CFF` | Marca, anillo de foco, barras de progreso, nivel de audio. No se usa para texto pequeño |
-| purple.300 | `#B9A9FF` | Fragmentos del símbolo, hablante 1 en claro sobre oscuro |
-| purple.400 | `#9A82FF` | Texto y enlaces morados sobre oscuro, iconos activos |
-| purple.600 | `#6847EF` | Relleno del botón principal; texto morado sobre claro |
-| purple.600.hover | `#7452F7` | Hover del botón principal |
-| purple.700 | `#5A3AD6` | Pulsado del botón principal |
-| selection.row | purple.X al 22 % (≈ `#2B2347`) | Fila seleccionada con la lista enfocada; sin foco: blanco al 8 % |
-| selection.text | purple.X al 40 % | Selección de texto en el editor |
-| word.active | purple.X al 34 % (≈ `#372C67`) + subrayado de 2 pt `#9A82FF` | Palabra que suena |
-| segment.playing | barra de 2 pt purple.X en el margen izquierdo | Segmento en reproducción |
+| accentFill | `#FF5E00` | Botón principal, cabezal, progreso, nivel de audio |
+| accentFillHover · Pressed | `#FF7421` · `#E65500` | Botón principal |
+| inkOnAccent | `#1A0D04` | Texto sobre naranja (6,2:1) |
+| accentText | `#FF8533` oscuro, `#B84300` claro | Tiempo del segmento que suena y subrayado de la palabra |
+| wordActive | naranja al 34 % oscuro, 20 % claro | Fondo de la palabra que suena |
 
-**Semánticos** (en banners y etiquetas: relleno del color al 12 %, borde al 40 %, icono al 100 %, texto en text.primary)
+**Semánticos**
 
 | Token | Oscuro | Claro |
 | --- | --- | --- |
 | success | `#3FCF8E` | `#12875A` |
 | warning | `#F2B441` | `#9A6400` |
-| error | `#FF5D6C` | `#C62F3E` |
-| info | `#5AB0FF` | `#1F6FC4` |
-| record | `#FF4D5E` | `#D92B3D` |
-| meeting | `#FF8A3D` | `#C25A12` |
+| error y record | `#FF4D5E` | `#D92B3D` |
 
-**Banner de reunión:** relleno meeting al 12 % (≈ `#2E2019`), borde de 1 px meeting al 45 %, icono `calendar.badge.clock` en meeting. Botón «Grabar ahora» con relleno `#FF8A3D` y texto `#1A1208`. Es el único botón relleno que no es morado, porque compite en importancia con el botón principal solo mientras dura la reunión.
+La información y los avisos de reunión usan una superficie neutra, con icono y texto.
 
 **Hablantes** (color + forma + nombre; nunca solo color)
 
-| Hablante | Color | Forma |
-| --- | --- | --- |
-| 1 | `#9A82FF` | círculo |
-| 2 | `#4FC3D9` | cuadrado |
-| 3 | `#F2B441` | triángulo |
-| 4 | `#FF7AA8` | rombo |
-| 5 | `#7BD88F` | hexágono |
-| 6 | `#D9A87C` | triángulo invertido |
-| 7 o más | se repite la paleta | forma + número visible («H7») |
-
-**Contraste a verificar.** Ratios calculados con luminancia relativa WCAG sobre los HEX; deben comprobarse sobre el render final (Accessibility Inspector de Xcode), sobre todo encima del material de la barra lateral:
-
-| Par | Ratio aprox. | Exigencia | Resultado |
+| Hablante | Forma | Oscuro | Claro |
 | --- | --- | --- | --- |
-| text.secondary / bg.window | 7,7:1 | 4,5:1 | Cumple |
-| text.tertiary / bg.window | 4,8:1 | 4,5:1 | Cumple por poco: no bajar de 11 pt |
-| text.tertiary / bg.elevated | 4,2:1 | 4,5:1 | No cumple: en popovers y sheets se usa text.secondary |
-| purple.400 / bg.window | 6,2:1 | 4,5:1 | Cumple |
-| purple.X / bg.window | 4,3:1 | 3:1 (no texto) | Solo indicadores y gráficos |
-| text.onAccent / purple.600 | 5,6:1 | 4,5:1 | Cumple |
-| text.onAccent / purple.600.hover | 4,9:1 | 4,5:1 | Cumple |
-| text.primary / word.active | 10,3:1 | 4,5:1 | Cumple |
-| `#1A1208` / meeting | 8,1:1 | 4,5:1 | Cumple |
-| text.secondary claro / `#F7F6FA` | 6,4:1 | 4,5:1 | Cumple |
-| purple.600 / blanco | 5,6:1 | 4,5:1 | Cumple |
+| 1 | círculo | `#6BA6FF` | `#1F62C4` |
+| 2 | cuadrado | `#5CCFA0` | `#16754E` |
+| 3 | triángulo | `#F58BC0` | `#B02A72` |
+| 4 | rombo | `#4FC3D9` | `#0E7287` |
+| 5 | hexágono | `#B9A7F5` | `#6A4FC0` |
+| 6 | triángulo invertido | `#C3CC62` | `#656C10` |
+| 7 o más | se repite | con número («H7») | igual |
+
+**Contraste.** La prueba `ColorContrastTests` falla si un texto baja de 4,5:1 sobre las superficies en las que se usa, en claro y en oscuro, o si borderStrong baja de 3:1.
+
+| Texto | Ventana | Superficie | Elevado | Control |
+| --- | --- | --- | --- | --- |
+| Primario, oscuro · claro | 14,7 · 17,4 | 13,6 · 16,1 | 12,3 · 17,4 | 10,7 · 14,2 |
+| Secundario, oscuro · claro | 7,6 · 7,3 | 7,0 · 6,8 | 6,3 · 7,3 | 5,5 · 6,0 |
+| Terciario, oscuro · claro | 5,7 · 5,7 | 5,2 · 5,3 | 4,7 · 5,7 | no se usa |
 
 ### 3.2 Tipografía
 
@@ -199,12 +182,13 @@ SF Pro (Text y Display, ópticos automáticos) para toda la interfaz y la transc
 | Hablante | SF Pro Text | 12 / 16 pt | Semibold | Nombre sobre el segmento |
 | Interfaz | SF Pro Text | 13 / 18 pt | Regular; Medium en títulos de fila | Controles, filas, banners |
 | Secundario | SF Pro Text | 12 / 16 pt | Regular | Descripciones, ayudas |
-| Metadato | SF Pro Text | 11 / 14 pt | Medium, +0,2 tracking | Fechas, duración, encabezados de grupo en mayúsculas pequeñas |
+| Metadato | SF Pro Text | 11 / 14 pt | Medium | Fechas, duración |
 | Timestamp | SF Mono | 11 / 14 pt | Medium, tabular | Tiempos de segmento, códigos de tiempo |
 | Dato técnico | SF Mono | 12 / 16 pt | Regular | Rutas, comandos CLI, detalles de error |
 | Subtítulo flotante | SF Pro Display | 22 / 28 pt | Semibold | Cápsula de subtítulos |
 
-- Columna de lectura: 680 pt máximo (≈ 75 caracteres a 15 pt). En ventanas más anchas el sobrante se reparte como margen; nunca se estira la línea.
+- Nada baja de 11 pt y no hay mayúsculas sostenidas: los encabezados de grupo se escriben como una frase.
+- Columna de lectura: 36 veces el tamaño del texto (540 pt a 15 pt, 720 pt a 20 pt), unos 75–80 caracteres. En ventanas más anchas el sobrante se reparte como margen; nunca se estira la línea.
 - Párrafos de segmento sin sangría; separación entre segmentos de 12 pt; entre turnos de hablante, 20 pt.
 - Tamaño de texto: Ajustes › Comportamiento ofrece Pequeño (13/21), Normal (15/24), Grande (17/27), Muy grande (20/31) para la transcripción. La interfaz sigue el tamaño del sistema.
 
@@ -225,13 +209,13 @@ SF Pro (Text y Display, ópticos automáticos) para toda la interfaz y la transc
 
 ### 3.4 Componentes
 
-**Estados compartidos** (todas las familias): hover = bg.hover o un paso más claro del relleno; pulsado = bg.pressed o purple.700; foco = anillo de sistema en el color de acento (3 pt, por fuera); desactivado = texto en text.disabled y relleno al 50 %, sin hover; seleccionado = selection.row. Ningún estado depende solo del color: la selección añade peso Medium al título, el foco añade el anillo, el error añade icono.
+**Estados compartidos** (todas las familias): hover = bg.hover o un paso más claro del relleno; pulsado = bg.pressed o accentFillPressed; foco = anillo de sistema en el color de acento (3 pt, por fuera); desactivado = texto en text.disabled y relleno al 50 %, sin hover; seleccionado = selectionRow. Ningún estado depende solo del color: la selección añade peso Medium al título, el foco añade el anillo, el error añade icono.
 
 | Familia | Anatomía | Particularidades |
 | --- | --- | --- |
-| Botón principal | 28 pt, padding horizontal 14 pt, radio 6, relleno purple.600, texto 13 Semibold blanco | Uno por vista. Responde a Retorno |
+| Botón principal | 28 pt, padding horizontal 14 pt, radio 6, relleno accentFill, texto 13 Semibold inkOnAccent | Uno por vista. Responde a Retorno |
 | Botón secundario | Mismo tamaño, relleno bg.control, texto text.primary | Responde a Esc si es Cancelar |
-| Botón sin borde | Texto purple.400 13 Medium, sin relleno hasta hover | Acciones terciarias y enlaces |
+| Botón sin borde | Texto textPrimary 13 Medium, sin relleno hasta hover | Acciones terciarias y enlaces |
 | Botón destructivo | Secundario con texto error | En confirmaciones, el verbo exacto: «Eliminar 3 transcripciones» |
 | Botón de icono | 28 × 28 pt, icono 15 pt, tooltip obligatorio con atajo | Barra de herramientas y cabeceras |
 | Botón Grabar | Secundario con punto record de 8 pt + «Grabar» y chevron de menú | Grabando: relleno record al 16 %, borde record, punto fijo y tiempo «04:12» |
@@ -240,13 +224,13 @@ SF Pro (Text y Display, ópticos automáticos) para toda la interfaz y la transc
 | Búsqueda | Campo con lupa y botón de borrar; contador «12 resultados» a la derecha en 11 pt | ⌘F en el editor (⌥⌘F con reemplazar), ⇧⌘F en el historial |
 | Toggle | Interruptor nativo, activo en el color de acento | Para preferencias que se aplican al momento |
 | Casilla | Casilla nativa | Para opciones de exportación y listas de opciones combinables |
-| Slider | Pista de 4 pt bg.control, tramo lleno purple.X, mando de 16 pt | Valores discretos con marcas y valor visible a la derecha («2 s») |
+| Slider | Pista de 4 pt bg.control, tramo lleno accentFill, mando de 16 pt | Valores discretos con marcas y valor visible a la derecha («2 s») |
 | Menú | NSMenu nativo, nunca dibujado a medida | Atajos alineados a la derecha |
 | Control segmentado | Nativo, 2 a 4 segmentos | Para cambios de vista, no para acciones |
-| Fila de historial | 52 pt: icono de origen 16 pt, título 13 Medium (1 línea), metadato 11 pt «12 oct · 42 min · 3 hablantes», estrella si tiene favoritos | Seleccionada: selection.row, radio 8, inset 8 pt |
+| Fila de historial | 52 pt: icono de origen 16 pt, título 13 Medium (1 línea), metadato 11 pt «12 oct · 42 min · 3 hablantes», estrella si tiene favoritos | Seleccionada: selectionRow, radio 8, inset 8 pt |
 | Fila de cola | 56 pt: título, línea de estado 11 pt, barra de progreso de 3 pt bajo el texto | En hover: asa de arrastre a la izquierda y botón de cancelar a la derecha |
-| Etiqueta de estado | 18 pt de alto, radio 4, 11 Medium, relleno al 14 % del color | En cola (neutro), Preparando, Transcribiendo (morado), Descargando (info), Error, Recuperable (aviso) |
-| Progreso | Determinado: línea de 3 pt purple.X. Indeterminado: tramo del 30 % que recorre la pista en 1,2 s. En espera: pista discontinua estática (fragmentos de 6 pt y huecos de 4 pt) | Nunca un porcentaje si el proceso no lo da |
+| Etiqueta de estado | 18 pt de alto, radio 4, 11 Medium, relleno al 14 % del color | En cola (neutro), Preparando, Transcribiendo (naranja), Descargando (info), Error, Recuperable (aviso) |
+| Progreso | Determinado: línea de 3 pt accentFill. Indeterminado: tramo del 30 % que recorre la pista en 1,2 s. En espera: pista discontinua estática (fragmentos de 6 pt y huecos de 4 pt) | Nunca un porcentaje si el proceso no lo da |
 | Banner | En la parte superior del área de trabajo, margen 12 pt, radio 8, 44 pt en una línea, icono 15 pt, título 13 Semibold + texto 13, acciones a la derecha | Tipos: info, aviso, error, reunión, recuperación. Máximo uno visible; el resto se apila en «2 avisos más» |
 | Sheet | Nativo, 520 pt (simple) o 760 pt (exportación), padding 20, título 15 Semibold, botones abajo a la derecha | Retorno = principal, Esc = cancelar |
 | Popover | 320 pt, padding 16, flecha nativa, bg.elevated | Se cierra al hacer clic fuera o con Esc |
@@ -255,9 +239,11 @@ SF Pro (Text y Display, ópticos automáticos) para toda la interfaz y la transc
 | Estado vacío | Centrado, icono 40 pt text.tertiary, título 15 Semibold, texto 13 secondary (máx. 360 pt), un botón grande | Una sola acción principal |
 | Aviso breve (toast) | 36 pt, abajo al centro del área de trabajo, bg.elevated, icono + texto + acción opcional | Desaparece a los 4 s; con VoiceOver se anuncia y se mantiene 8 s |
 
-### 3.5 Apariencia clara
+### 3.5 Apariencia
 
-La apariencia clara usa la columna «Claro» de cada tabla: mismas formas, mismo único acento y mismas reglas de uso del morado. Cambian solo los valores: el morado de texto pasa a purple.600, los semánticos a sus variantes oscuras y la barra lateral a un gris lila muy claro. El símbolo usa su versión sobre claro.
+La app sigue la apariencia de macOS. En Ajustes › Comportamiento se puede fijar Oscura o Clara. Clara y oscura son equivalentes: mismas formas, mismas reglas de uso del naranja y mismo contraste mínimo.
+
+**Materiales.** Desde macOS 26, la barra lateral y la de herramientas usan el material del sistema y lo que flota (avisos breves, «Volver a la reproducción», panel de grabación, cápsula de dictado) es cristal (`txFloatingSurface`). Antes de macOS 26 llevan relleno sólido con sombra. El documento, el reproductor, el inspector, los avisos y los subtítulos en pantalla nunca son de cristal.
 
 ## 4. Arquitectura de información y ventana
 
@@ -278,7 +264,7 @@ La ventana principal tiene tres regiones fijas (Historial, área de trabajo, ins
 │                   │  ──────────────────────────────────────────    │  pestaña activa   │
 │ HOY               │  00:01:12  ● MARTA                              │                   │
 │  Entrevista Marta │            Texto del segmento…                 │                   │
-│  Dictado reunión  │  00:01:31  ■ ALEJANDRO                          │                   │
+│  Dictado reunión  │  00:01:31  ■ MARTA                              │                   │
 │ AYER              │            Texto del segmento…                 │                   │
 │  Podcast ep. 12   │      (columna de lectura, máx. 680 pt)         │                   │
 │ …                 │                                                │                   │
@@ -324,7 +310,7 @@ La ventana principal tiene tres regiones fijas (Historial, área de trabajo, ins
 
 - Primero se pliega el inspector: si el ancho baja de 1040 pt con el inspector abierto, se cierra y recuerda que estaba abierto; vuelve al recuperar el ancho.
 - La barra lateral no se pliega sola: a tamaño mínimo (720 pt) caben historial (220) y área de trabajo (480) con sus márgenes. El usuario puede ocultarla con ⌃⌘S en cualquier ancho.
-- En alturas por debajo de 600 pt, la cabecera del documento se compacta a una línea (título + duración) y el pie de reproductor pasa a 44 pt.
+- En alturas por debajo de 600 pt, la cabecera del documento se compacta a una línea y el pie de reproductor pasa a 44 pt, sin perder ninguna función.
 - Pantalla completa: la barra de herramientas se oculta con la de menús; la columna de lectura sigue centrada a 680 pt; el pie de reproductor se mantiene visible.
 - Controles de ventana: semáforo integrado en la barra unificada; la barra lateral sube hasta arriba (altura completa).
 
@@ -345,7 +331,7 @@ Al reabrir se restaura: documento abierto, segmento visible en la parte superior
 Desde abrir la app hasta tener un SRT en el disco hay seis interacciones: soltar el archivo, pulsar Transcribir, abrir el resultado, corregir, abrir Exportar y confirmar.
 
 1. **Abrir.** La ventana aparece completa al instante en la vista Inicio; el símbolo se dibuja en el centro y se retira en 900 ms sin bloquear nada (sección 9). El cursor queda en la zona de importación.
-2. **Elegir el origen.** El usuario arrastra «Clase\_04.m4a» sobre la ventana. Toda el área de trabajo se convierte en zona de suelta (borde discontinuo purple.X de 2 pt, texto «Suelta para añadir»). Al soltar, el archivo aparece como ficha con nombre, duración y tipo. Alternativas en el mismo lienzo: «Elegir archivos…» (⌘O), «Pegar enlace» (⇧⌘L) y «Grabar».
+2. **Elegir el origen.** El usuario arrastra «Clase\_04.m4a» sobre la ventana. Toda el área de trabajo se convierte en zona de suelta (borde discontinuo accentFill de 2 pt, texto «Suelta para añadir»). Al soltar, el archivo aparece como ficha con nombre, duración y tipo. Alternativas en el mismo lienzo: «Elegir archivos…» (⌘O), «Pegar enlace» (⇧⌘L) y «Grabar».
 3. **Ajustar (opcional).** Bajo la ficha está la fila Quick settings: preset (Clase · Podcast · Entrevista), idioma, modelo y un botón «Más opciones». El preset ya trae la configuración; la mayoría de usuarios no toca nada.
 4. **Transcribir.** Botón principal «Transcribir» (Retorno). La ficha se encoge y viaja a la sección «En proceso» de la barra lateral (280 ms). El área de trabajo muestra la vista Trabajo en proceso con sus fases: Preparando, Cargando modelo, Preprocesando audio, Transcribiendo.
 5. **Resultado.** Si el usuario sigue en esa vista, el documento sustituye a la vista de progreso con un fundido de 200 ms y el cursor queda al inicio del primer segmento. Si está en otro documento, la fila pasa a «Hoy» con una etiqueta «Lista» de 4 s y aparece el aviso «Clase\_04 está lista · Abrir». Nunca se cambia de documento sin que el usuario lo pida.
@@ -360,31 +346,19 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 
 ### 6.1 Primer arranque y asistente
 
-- **Objetivo:** dejar la app lista para transcribir un archivo local: herramientas presentes y un modelo descargado. No pide ningún permiso.
-- **Entrada:** primer arranque (no hay historial ni asistente completado). Ayuda › Diagnóstico… reabre solo el paso 2 (6.27).
-- **Distribución:** dentro de la ventana principal a tamaño inicial, barra lateral oculta. Columna centrada de 640 pt con un indicador de cuatro pasos arriba (punto + nombre, paso actual en purple.400). Botones abajo a la derecha: «Atrás» (secundario) y la acción del paso (principal).
-- **Paso 1 · Bienvenida.** Símbolo de 64 pt con la animación de primer arranque. Título «Transcribe audio y vídeo en este Mac». Texto: «Todo el procesamiento ocurre en tu Mac. No hay cuentas, telemetría ni analíticas. La app solo se conecta a internet cuando descargas un enlace o un modelo, y una vez por semana para buscar actualizaciones.» Botón «Empezar».
-- **Paso 2 · Herramientas.** Cuatro filas de 56 pt: icono de estado, nombre, para qué sirve, versión encontrada o «No encontrado», y acción.
-
-  | Herramienta | Línea secundaria | Si falta |
-  | --- | --- | --- |
-  | Homebrew | Instala las demás herramientas | «Copiar comando de instalación» y enlace «Ver instrucciones en brew.sh» |
-  | FFmpeg | Lee y convierte audio y vídeo | «Copiar» `brew install ffmpeg` · bloquea continuar |
-  | whisper | Motor de transcripción | «Copiar» con el comando de instalación · bloquea continuar |
-  | yt-dlp | Descarga desde enlaces | «Copiar» `brew install yt-dlp` · no bloquea |
-
-  Botón «Comprobar de nuevo» (⌘R). Si solo falta yt-dlp, el botón principal dice «Continuar sin enlaces» y una línea explica: «Podrás transcribir archivos. Los enlaces necesitarán yt-dlp.»
-- **Paso 3 · Modelo.** Lista compacta de modelos (anatomía de 6.21) con uno preseleccionado. Botón «Descargar y continuar» con progreso determinado en bytes («320 MB de 488 MB»). «Elegir más tarde» permite saltar; entonces la primera transcripción pedirá el modelo.
-- **Paso 4 · Listo.** Título «Todo listo». Tres líneas con icono: «Arrastra audio o vídeo a la ventana», «Pulsa ⌃⌥Espacio en cualquier app para dictar», «Transcriptor X sigue disponible en la barra de menús». Botón «Empezar a transcribir».
-- **Estados:** comprobando (indicador indeterminado en cada fila), encontrado (check en success + versión en SF Mono), no encontrado (círculo vacío en warning), error al comprobar (error + «Ver detalles»).
-- **Teclado:** Retorno avanza, ⌘\[ retrocede, Tab recorre las filas y sus botones «Copiar».
+- **Objetivo:** empezar a transcribir con un modelo descargado. No pide ningún permiso ni ninguna herramienta: FFmpeg y yt-dlp se piden cuando un archivo o un enlace los necesita.
+- **Entrada:** primer arranque (no hay historial ni asistente completado). Las herramientas se comprueban en Ayuda › Diagnóstico… (6.27).
+- **Distribución:** dentro de la ventana principal, barra lateral oculta, columna centrada de 560 pt y botones abajo a la derecha.
+- **Paso 1 · Bienvenida.** Símbolo de 64 pt con la animación de primer arranque y, desde el primer momento, el título «Transcribe audio y vídeo en este Mac» y el texto de privacidad. Debajo, «Modelo automático, el recomendado» con el modelo que usa y su tamaño, y el menú «Elegir otro». Botón «Descargar y continuar» (o «Continuar» si ya está) y «Descargar más tarde».
+- **Paso 2 · Listo.** El progreso de la descarga, si sigue: lo que se añada espera a que termine. Tres líneas con icono y «Probar con un audio de ejemplo»: la app crea en el Mac una conversación de unos 20 s entre dos voces del sistema, identifica a los hablantes y abre el trabajo. Botón «Empezar a transcribir».
+- **Teclado:** Retorno avanza, ⌘\[ retrocede.
 - **Cubre:** F35, F36, F08.
 
 ### 6.2 Inicio sin transcripciones
 
 - **Objetivo:** que la primera acción sea obvia sin tutorial.
 - **Entrada:** tras el asistente, ⌘N, botón Nueva, o al cerrar el último documento.
-- **Distribución:** área de trabajo con una columna centrada de 560 pt, alineada verticalmente al 40 % de la altura. De arriba abajo: zona de importación (560 × 200 pt, borde discontinuo de 1,5 pt en border.strong, radio 12), fila de tres botones, fila Quick settings (6.5).
+- **Distribución:** área de trabajo con una columna centrada de 560 pt, alineada verticalmente al 40 % de la altura. De arriba abajo: zona de importación (borde discontinuo de 1,5 pt en borderStrong, radio 12) con los tres botones dentro, y los ajustes rápidos (6.5).
 - **Zona de importación:** símbolo Cruce de 40 pt en text.tertiary, «Arrastra audio o vídeo aquí» (15 Semibold), «Cualquier formato que lea FFmpeg» (12 secondary).
 - **Botones:** «Elegir archivos…» (principal grande, ⌘O), «Pegar enlace…» (secundario, ⇧⌘L), «Grabar» (secundario con punto record).
 - **Barra lateral vacía:** en lugar de lista, texto 13 secondary «Aquí aparecerán tus transcripciones» centrado a 120 pt del borde superior. La búsqueda se oculta hasta que haya al menos una.
@@ -396,11 +370,12 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 - **Objetivo:** convertir uno o varios archivos en trabajos de la cola con la configuración correcta.
 - **Entrada:** soltar archivos en cualquier punto de la ventana o sobre el icono del Dock, ⌘O, Nueva › Desde archivos…, «Abrir con» desde Finder. Los archivos que llegan por App Intents o Spotlight van directamente a la cola (6.22).
 - **Distribución:** la zona de importación se sustituye por la lista de fichas (filas de 44 pt: icono del tipo, nombre, duración en SF Mono, tamaño, botón de quitar en hover). A partir de 5 fichas la lista hace scroll con altura máxima de 264 pt. Debajo, «Añadir más…» como botón sin borde.
+- **Contexto:** cada ficha tiene un botón «Contexto» que abre un popover de 360 pt con «¿De qué trata este audio?», un campo de texto y lo que el modelo elegido hará con él: Whisper lee el texto entero; los modelos Rápidos usan sus nombres y términos, que se ven como etiquetas; Calidad casi no lo aprovecha, y se dice. Con varios archivos, «Usar en todos». Lo escrito se lee bajo el nombre del archivo, se guarda con el documento (Detalles) y se usa otra vez al repetir con otro modelo. También está en el sheet de enlace.
 - **Orden:** el orden de las fichas es el orden de entrada en la cola. Se reordenan arrastrando.
 - **Acción principal:** «Transcribir» (1 archivo) o «Transcribir 3 archivos». Si la cola tiene trabajos: «Añadir a la cola · 2 delante». Con ⌥ pulsada el botón cambia a «Transcribir antes que los demás» (prioridad máxima).
 - **Acción secundaria:** «Vaciar» (quita todas las fichas, no borra nada del disco).
 - **Estados de ficha:** lista; leyendo duración (indeterminado pequeño); no legible («FFmpeg no puede leer este archivo» + «Ver detalles»); proyecto `.transcriptor` (se abre como proyecto, no se transcribe, 6.15).
-- **Arrastre:** al entrar un arrastre válido, toda el área de trabajo muestra borde discontinuo purple.X de 2 pt a 8 pt del borde y el texto «Suelta para añadir». Arrastre de tipos no admitidos: cursor de prohibido y texto «Este tipo de archivo no se puede transcribir».
+- **Arrastre:** al entrar un arrastre válido, toda el área de trabajo muestra borde discontinuo accentFill de 2 pt a 8 pt del borde y el texto «Suelta para añadir». Arrastre de tipos no admitidos: cursor de prohibido y texto «Este tipo de archivo no se puede transcribir».
 - **Teclado:** Retorno = Transcribir; ⌫ quita la ficha seleccionada; ⌘↑/⌘↓ la mueve.
 - **Transición:** al transcribir, las fichas se encogen hacia la sección «En proceso» (280 ms) y el área de trabajo pasa a Trabajo en proceso del primer trabajo.
 - **Cubre:** F01, F29.
@@ -419,7 +394,7 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 ### 6.5 Configuración de transcripción y presets
 
 - **Objetivo:** que un preset resuelva la mayoría de casos y que el resto de opciones esté a un clic sin estar a la vista.
-- **Fila Quick settings (36 pt):** control segmentado de preset «Clase · Podcast · Entrevista» (identificadores internos Lecture, Podcast, Interview), selector de idioma («Detectar automáticamente»), selector de modelo («medium») y botón sin borde «Más opciones» con chevron.
+- **Ajustes rápidos:** una fila con idioma, modelo y preset (sin sus etiquetas si no caben) y, debajo, una fila por opción con su nombre, qué hace en pocas palabras y su interruptor: Texto limpio, Saltar silencios, Quién habla, Traducir al inglés y Mejorar el audio. Cada opción tiene el mismo nombre en Inicio y en Ajustes.
 - **Preset modificado:** si el usuario cambia un valor que el preset fijaba, el segmentado queda sin selección, aparece la etiqueta «Personalizado» y un enlace «Volver a Entrevista».
 - **Más opciones** (despliegue en el sitio, 240 ms, tres grupos con título 11 Medium en versalitas):
 
@@ -452,18 +427,20 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 - **Fin:** al completarse, la fila sale de «En proceso» hacia el historial. Los trabajos con error se quedan hasta «Reintentar» o «Quitar de la cola».
 - **Cubre:** F01, F05 (estados), F27 (origen).
 
-### 6.7 Grabación desde micrófono y audio del sistema
+### 6.7 Grabación desde micrófono y audio del sistema (y modo Reunión)
 
 - **Objetivo:** empezar a grabar en un clic una vez configurado, y entender qué se está capturando.
 - **Entrada:** botón Grabar de la barra de herramientas, «Grabar» del lienzo de Inicio, menú de barra, banner de reunión y, si es su función actual, el atajo global ⌃⌥R (sección 12).
 - **Comportamiento del botón:** clic en el cuerpo: si ya hay fuentes configuradas, empieza a grabar; la primera vez abre el popover. Clic en el chevron: siempre abre el popover.
 - **Popover «Grabar» (340 pt):**
-  - Fila Micrófono: casilla, selector de dispositivo («Micrófono del MacBook Pro»), medidor de nivel de 5 fragmentos verticales en purple.X que se mueve en tiempo real.
-  - Fila Audio del sistema: casilla, texto «Todo el sonido del Mac», medidor de nivel.
+  - Selector de fuente: Micrófono, Audio del sistema o **Reunión (sistema + micrófono)**.
+  - Fila Micrófono: selector de dispositivo («Micrófono del MacBook Pro»), medidor de nivel en accentFill que se mueve en tiempo real.
+  - Fila Audio del sistema: texto «Todo el sonido del Mac», medidor de nivel.
+  - Modo Reunión: captura simultánea de ambas fuentes con reloj maestro sincronizado a 16 kHz mono, procesamiento de voz con cancelación de eco acústico, atenuación automática (ducking) del audio del sistema mientras se habla por el micrófono, y asignación automática de la etiqueta «Yo» al participante local por dominancia del micro en la diarización.
   - Línea de configuración compacta: preset, idioma y modelo para la transcripción final.
   - Toggle «Subtítulos en pantalla» (atajo a la preferencia de 6.24).
   - Botón principal «Empezar a grabar» (Retorno).
-- **Permisos:** si falta el de micrófono o el de captura de audio del sistema, la fila correspondiente muestra la explicación de 8.5 en lugar del medidor y el botón «Permitir…». La otra fuente sigue disponible.
+- **Permisos:** si falta el de micrófono o el de captura de audio del sistema (Grabación de Pantalla), la fila correspondiente muestra la explicación de 8.5 en lugar del medidor y el botón «Permitir…». En modo Reunión se exigen ambos permisos antes de iniciar.
 - **Al empezar:** el popover se cierra, el botón Grabar pasa a su estado grabando con el tiempo, el área de trabajo pasa a Transcripción en vivo (6.9) y el panel flotante (6.8) aparece cuando la ventana deja de estar al frente.
 - **Detener:** botón «Detener» en la tira En vivo, el panel flotante, el menú de barra o ⌘. (atajo propuesto).
 - **Cubre:** F09, F10 (destino del banner), F04.
@@ -473,7 +450,7 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 - **Objetivo:** controlar la grabación sin volver a la ventana.
 - **Tipo:** RecordingFloatingPanel no activante: no roba el foco, flota sobre todos los escritorios y sobre apps a pantalla completa.
 - **Tamaño y posición:** 300 × 52 pt compacto; 300 × 96 pt al pasar el puntero. Por defecto, esquina superior derecha a 12 pt bajo la barra de menús. Se arrastra por cualquier punto que no sea un botón y recuerda su posición por pantalla.
-- **Aspecto:** material HUD con capa `#141319` al 88 %, radio 14, sombra de 3.3.
+- **Aspecto:** cristal del sistema desde macOS 26; antes, relleno sólido con sombra. Radio 14.
 - **Contenido compacto:** punto record fijo de 8 pt, tiempo «12:04» en SF Mono 15 Medium, medidor de 5 fragmentos, botón «Detener» (icono `stop.fill` en record, 28 pt) y botón «Mostrar ventana».
 - **Contenido ampliado:** añade las dos últimas líneas de la transcripción en vivo en 13 secondary.
 - **Cuándo se muestra:** durante la grabación, siempre que la ventana principal no esté al frente con la vista En vivo (para no duplicar controles).
@@ -522,7 +499,7 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 
 - **Objetivo:** encontrar cualquier transcripción por título o por lo que se dijo.
 - **Entrada:** barra lateral; foco en la búsqueda con ⇧⌘F (atajo propuesto).
-- **Búsqueda:** instantánea mientras se escribe (FTS5; si no está disponible, la búsqueda alternativa da el mismo aspecto). Los grupos por fecha se sustituyen por resultados ordenados por relevancia. Cada fila crece a 72 pt: título y un fragmento de dos líneas con la coincidencia en Semibold purple.400. Encima, «23 coincidencias en 8 transcripciones».
+- **Búsqueda:** instantánea mientras se escribe (FTS5; si no está disponible, la búsqueda alternativa da el mismo aspecto). Los grupos por fecha se sustituyen por resultados ordenados por relevancia. Cada fila crece a 72 pt: título y un fragmento de dos líneas con la coincidencia en Semibold accentText. Encima, «23 coincidencias en 8 transcripciones».
 - **Abrir un resultado:** Retorno o clic abre el documento, salta a la primera coincidencia y deja la barra de búsqueda del editor abierta con el término.
 - **Sin resultados:** «Nada coincide con “presupuesto”» y botón sin borde «Borrar búsqueda».
 - **Menú contextual de fila:** Abrir, Exportar…, Guardar como proyecto…, Mostrar archivo original en Finder, Mover a Eliminados recientemente (⌘⌫).
@@ -553,7 +530,7 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 
 - **Objetivo:** elegir un formato y ver solo las opciones que tienen sentido para él.
 - **Entrada:** botón Exportar de la barra de herramientas, ⇧⌘E (propuesto), Archivo › Exportar…, menú contextual del historial.
-- **Distribución:** sheet de 760 × 560 pt. Columna izquierda de 220 pt con la lista de formatos agrupada; columna derecha con las opciones del formato seleccionado; pie con nombre, carpeta y botones.
+- **Distribución:** sheet de 760 × 560 pt. Columna izquierda de 220 pt con la lista de formatos agrupada; columna derecha con las opciones del formato seleccionado y una vista previa hecha con el exportador real (los 12 primeros segmentos, o la primera página en Word y PDF); pie con nombre, carpeta y botones. «Copiar» en los formatos de texto.
 
   | Grupo | Formatos (nombre · extensión en SF Mono) |
   | --- | --- |
@@ -576,7 +553,7 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 - **Controles:** casillas para las opciones combinables, segmentado para Estilo, selector para fps. Opciones dependientes (Milisegundos) se sangran 20 pt bajo su opción padre y se ocultan si esta se desmarca.
 - **Panel de .transcriptor:** sin opciones; texto «Guarda la transcripción con su audio para abrirla en otro Mac con Transcriptor X. Para usar el texto en otras apps, elige otro formato.»
 - **Pie:** campo Nombre (título del documento), selector Carpeta (recientes + «Otra…»), línea 11 secondary «Las opciones se recuerdan para cada formato». Botones «Cancelar» y «Exportar».
-- **Hablantes:** si el documento tiene hablantes sin renombrar, una línea info en las opciones: «Se exportará Hablante 1, Hablante 2… Ponles nombre en el inspector.»
+- **Hablantes:** si el documento tiene hablantes sin renombrar, una línea en las opciones: «Hay hablantes sin nombre», con el botón «Poner nombres».
 - **Confirmación:** el sheet se cierra y aparece el aviso «Exportado en Descargas · Mostrar en Finder».
 - **Error:** dentro del sheet, «No se pudo guardar en Descargas. No hay permiso de escritura en esa carpeta.» con «Elegir otra carpeta…».
 - **Cubre:** F21, F22, F15 (nombres en exportación), F20.
@@ -608,7 +585,7 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 
 ### 6.19 Traducción
 
-- **Objetivo:** traducir el documento sabiendo de antemano qué permite cada motor.
+- **Objetivo:** traducir el documento por segmentos sabiendo de antemano qué permite cada motor, con persistencia y visualización bilingüe.
 - **Entrada:** inspector › Traducción; Transcripción › Traducir….
 - **Distribución:** tres filas de selección y un botón.
   1. Origen: «Español (detectado)», cambiable.
@@ -622,8 +599,10 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
   | Apple Translation | Solo pares que macOS admite | Destinos no admitidos desactivados con «No disponible con Apple Translation». Línea: «macOS puede pedirte que descargues el idioma» |
   | whisper (--translate) | Solo inglés | Destino fijo «Inglés». Necesita un modelo multilingüe y el audio original. El botón dice «Transcribir de nuevo en inglés» y crea un trabajo en la cola |
   | LLM local | Cualquier idioma | Usa el proveedor de la pestaña IA. Línea: «La calidad depende del modelo local» |
-- **Progreso:** Apple Translation y LLM local: «Traduciendo · 120 de 340 segmentos» si el proceso es por segmento; si no, indeterminado.
-- **Resultado:** la cabecera del documento muestra un segmentado «Original · Inglés». La vista Traducción conserva timestamps y hablantes, es de solo lectura en esta versión y se puede copiar.
+- **Progreso:** Apple Translation y LLM local: «Traduciendo · 120 de 340 segmentos» en proceso por segmento; si no, indeterminado.
+- **Persistencia por segmento:** las traducciones se guardan por segmento en la base de datos, manteniendo intactos timestamps, hablantes y alineación palabra por palabra.
+- **Visualización en el editor:** la cabecera ofrece un conmutador de tres estados: «Original», «Traducido» y «Bilingüe». En modo Bilingüe se muestran el texto original y traducido en paralelo por segmento, con sincronización de audio palabra por palabra.
+- **Exportación en idioma traducido:** el sheet de exportación permite elegir el idioma de salida entre los disponibles en el documento; cualquier formato se exporta en el idioma elegido, añadiendo el sufijo de idioma correspondiente al fichero.
 - **Errores:** motor no disponible, par no admitido, proveedor local caído; cada uno en la fila del motor con su acción.
 - **Cubre:** F25.
 
@@ -631,15 +610,16 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 
 - **Objetivo:** reunir lo que se configura una vez, con nombres que describen consecuencias.
 - **Entrada:** ⌘, (Transcriptor X › Ajustes…), menú de barra › Ajustes…, enlaces «Cambiar en Ajustes» de toda la app (abren la sección exacta).
-- **Distribución:** ventana de Ajustes de 720 × 540 pt, barra lateral de 200 pt con icono y nombre por sección, contenido en formulario agrupado nativo (filas de 36 pt, etiqueta a la izquierda, control a la derecha, ayuda 11 secondary bajo la fila).
+- **Distribución:** ventana de Ajustes de 776 pt de ancho y 540 pt de alto como mínimo, con la altura ajustable. Barra lateral de 200 pt con doce secciones en tres grupos: General (Comportamiento, Privacidad, Actualizaciones), Transcribir (Transcripción, Modelos, Texto, IA local) y Usar (Grabación, Dictado, Subtítulos en pantalla, Exportación, Automatización). Contenido en formulario agrupado nativo.
 
   | Sección | Contenido |
   | --- | --- |
   | Comportamiento | Apariencia (Sistema · Oscura · Clara) · Tamaño del texto de transcripción · Conservar eliminados 7 · 14 · 30 · 90 días |
   | Modelos | 6.21 |
-  | Idioma | Idioma de transcripción por defecto · Preset por defecto · Opciones de audio y transcripción por defecto (mismos controles que «Más opciones» de 6.5) |
-  | Grabación | Micrófono por defecto · Audio del sistema activado por defecto · Detectar reuniones (toggle) con estado del permiso de Calendario · línea «Avisa desde 5 minutos antes hasta 5 minutos después del inicio, o cuando se abre una app de reuniones» |
-  | Exportación | Lista de formatos con un resumen de sus opciones recordadas y «Restablecer» por formato |
+  | Transcripción | Idioma y preset por defecto · Audio (mejorar, igualar volumen, saltar silencios) · Texto (hablantes, traducción, estilo) · Avanzado (temperatura, nota para Whisper, restablecer). Es el único sitio de Ajustes con estas opciones |
+  | Texto | Limpieza de transcripciones (toggle) · Frases que se ignoran (65+ alucinaciones conocidas de Whisper por defecto + frases personalizadas) · Opciones de palabra completa, mayúsculas y guiones iniciales · Reemplazos globales (texto/regex) · Importar y exportar reglas en JSON · Limpieza manual deshacible en documentos |
+  | Grabación | Fuente por defecto (Micrófono · Audio del sistema · Reunión) · Dispositivo de micro · Audio del sistema activado por defecto · Detectar reuniones (toggle) con estado del permiso de Calendario · línea «Avisa desde 5 minutos antes hasta 5 minutos después del inicio, o cuando se abre una app de reuniones» |
+  | Exportación | Lista de formatos con un resumen de sus opciones recordadas, inclusión de saltos de párrafo automáticos, selector de idioma traducido y «Restablecer» por formato |
   | Subtítulos en pantalla | 6.24 |
   | Dictado | 6.23 |
   | IA local | Proveedor por defecto, modelo por proveedor y estado (mismos controles que la cabecera de 6.18) |
@@ -651,12 +631,13 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 
 ### 6.21 Gestión de modelos
 
-- **Objetivo:** elegir el modelo por defecto y saber qué ocupa cada uno, sin hablar de CoreML.
+- **Objetivo:** elegir el modelo de cada tarea y saber qué da y qué ocupa cada uno.
 - **Entrada:** Ajustes › Modelos; «Gestionar modelos…» al final del selector de modelo de 6.5.
-- **Distribución:** tabla nativa con columnas: Por defecto (botón de radio), Modelo (tiny, base, small, medium, large-v3 y variantes), Idiomas («Multilingüe» o «Solo inglés»), Tamaño, Aceleración («Neural Engine» cuando hay versión CoreML) y Estado/Acción.
-- **Estado/Acción:** «Descargar» (botón sin borde) · «Descargando · 45 %» con barra determinada y botón de cancelar · «Descargado».
-- **Escala orientativa:** encima de la tabla, una regla con los extremos «Más rápido» y «Más preciso»; los modelos se ordenan de tiny a large-v3 en ese eje. No hay cifras inventadas de velocidad.
-- **Bloque Memoria:** estado «En memoria: medium» o «Ningún modelo en memoria» y la explicación fija: «El modelo se libera tras 5 minutos sin uso, o 60 segundos después de pasar la app a segundo plano. Se vuelve a cargar al transcribir.» Sin controles: el comportamiento es automático.
+- **Modelo por tarea:** Archivos, Grabación, Subtítulos en vivo y Dictado, con una frase de recomendación: «Para español, usa Automático».
+- **Catálogo:** Recomendados, Avanzados y, si se piden, Experimentales. Cada fila lleva nombre, una insignia como máximo («En uso» o «Descargado»), para qué sirve y los datos: idiomas y, solo si se han medido, palabras correctas en español y tiempo por hora de audio (`docs/models-eval-results.md`, sección 3). Sin medida no se muestra nada.
+- **Acciones:** «Descargar · 483 MB» en el propio botón. Descargado: tamaño y menú «⋯» con «Mostrar en Finder» y «Eliminar…», que pide confirmación y avisa si falla.
+- **Licencias:** en una ventana aparte, desde «Licencias de los modelos…».
+- **Opciones avanzadas** (plegadas): nombres técnicos, experimentales, motores, memoria (retención en RAM y «Liberar ahora») y almacenamiento.
 - **Cubre:** F08, F05.
 
 ### 6.22 Carpetas vigiladas y automatización
@@ -672,20 +653,22 @@ Cada superficie sigue las reglas globales de las secciones 1 y 3; aquí solo se 
 
 ### 6.23 Dictado push-to-talk y su overlay
 
-- **Objetivo:** dictar en cualquier app; el texto va a donde está el cursor y no queda en el historial.
-- **Entrada:** atajos globales existentes ⌃⌥Espacio, ⌃⌥D y ⌃⌥R (su reparto exacto se valida en la sección 12; aquí se asume ⌃⌥Espacio mantenido = dictar).
-- **Overlay:** cápsula no activante de 240 × 44 pt, centrada en horizontal en la pantalla con la app activa, a 96 pt del borde inferior. Material HUD con capa `#0E0D12` al 85 %. Nunca toma el foco ni el teclado.
+- **Objetivo:** dictar en cualquier app; el texto va a donde está el cursor, con puntuación hablada inteligente e historial configurable.
+- **Entrada:** atajos globales configurables (por defecto ⌃⌥Espacio) con modos Automático (mantener o pulsar), Mantener para hablar o Pulsar para hablar.
+- **Overlay:** cápsula no activante de 240 × 44 pt, centrada en horizontal en la pantalla con la app activa, a 96 pt del borde inferior. Cristal del sistema desde macOS 26; antes, relleno sólido con sombra. Nunca toma el foco ni el teclado.
 - **Estados:**
 
   | Estado | Contenido | Duración |
   | --- | --- | --- |
-  | Escuchando | Medidor de 5 fragmentos que sigue el nivel del micrófono + «Escuchando…» | Mientras se mantiene el atajo |
-  | Transcribiendo | Los 5 fragmentos se alinean en una línea horizontal + «Transcribiendo…» | Hasta tener el texto |
+  | Escuchando | Medidor de fragmentos que sigue el nivel del micrófono + «Escuchando…» | Mientras se mantiene el atajo |
+  | Transcribiendo | Los fragmentos se alinean en una línea horizontal + «Transcribiendo…» | Hasta tener el texto |
   | Pegado | Check success + «Pegado» | 600 ms y desaparece |
   | Sin Accesibilidad | Icono aviso + «Necesito permiso para pegar» + botón «Configurar» | Hasta que se pulse o pasen 6 s |
   | Sin micrófono | Icono error + «Sin permiso de micrófono» + «Configurar» | Igual |
-- **Ajustes › Dictado:** activar dictado (toggle), tabla de solo lectura con los tres atajos y su función, estado del permiso de Accesibilidad («Concedido» o «Se pedirá la primera vez que dictes»), línea «El dictado no pasa por la cola ni se guarda en el historial».
-- **Primera vez:** la cápsula añade una segunda línea 11 secondary durante el primer dictado: «No se guarda en el historial».
+- **Puntuación hablada:** reconocimiento contextual de signos de puntuación en español e inglés («punto», «coma», «dos puntos», «punto y coma», «signo de interrogación», «signo de exclamación», «abrir comillas», «cerrar comillas», «nueva línea», «nuevo párrafo», «period», «comma», «colon», «question mark», etc.). Cuenta con espaciado contextual y protección de locuciones fijas («en punto», «a punto de», «coma bien»).
+- **Historial de dictados:** almacén atómico en JSON con retención configurable (efímero / no guardar, 1 hora, 1 día, 1 semana, 1 mes). Acceso rápido desde el menú de la barra de menús («Copiar último dictado» y últimos textos dictados) y purga automática periódica.
+- **Pulido opcional con IA local:** formateo de texto, corrección de estilo y eliminación de muletillas con LLMs locales (Ollama, LM Studio o Foundation Models), con límites de ratio de longitud y fallback automático al texto original transcrito.
+- **Ajustes › Dictado:** activar dictado (toggle), atajo de teclado, modo de activación, selector de micrófono, modelo e idioma, puntuación hablada (toggle), retención del historial, pulido con IA local (toggle y modelo), lista de palabras personalizadas y permisos de Accesibilidad y Micrófono.
 - **Cubre:** F33.
 
 ### 6.24 Subtítulos flotantes
@@ -737,42 +720,51 @@ El editor trabaja por segmentos con dos modos: Lectura (se navega y se escucha) 
 
 ### 7.1 Cabecera del documento
 
-- Alto de 96 pt al inicio del documento; al hacer scroll se compacta en una barra fija de 44 pt con el título en 13 Semibold y el segmentado Original/Traducción si existe.
+- Dos filas al inicio del documento; al hacer scroll se compacta en una barra fija de 44 pt con el título en 13 Semibold y las opciones de vista.
 - Línea 1: título en 20 Semibold, editable con un clic (campo en el sitio; Retorno confirma, Esc cancela).
-- Línea 2, metadatos en 11 Medium text.secondary: «12 oct 2026, 10:42 · 42 min 10 s · Español · medium · 3 hablantes».
-- Línea 3 (si existen): etiquetas de IA como fichas; segmentado «Original · Inglés» si hay traducción.
+- Línea 2, tres metadatos en 12 textSecondary: «12 oct 2026, 10:42 · 42 min 10 s · 3 hablantes». El resto está en la pestaña Detalles.
+- Línea 3 (si existen): etiquetas de IA como fichas; selector de vista «Original · Traducido · Bilingüe» si el documento dispone de traducción por segmentos.
+- Banner de anomalías de transcripción: si se detectan huecos prolongados (>5 min / >10 min), baja cobertura (<80 %) o bucles de repetición, se muestra un banner de aviso con el texto explicativo, botón «Ir al hueco», acción «Volver a transcribir» (con recomendación de modelo o ajuste de VAD) y botón de cierre.
 - A la derecha: toggle «Solo favoritos» (filtra la vista, no el documento) y contador «1.380 segmentos».
 
 ### 7.2 Reproductor
 
-- Barra inferior fija de 56 pt en bg.surface con separador superior.
-- De izquierda a derecha: botón reproducir/pausar de 32 pt (relleno purple.600, icono blanco), retroceder 5 s, avanzar 5 s, tiempo actual en SF Mono 13, barra de posición (pista de 4 pt bg.control, tramo reproducido purple.X, mando de 12 pt que crece a 16 en hover), duración total, selector de velocidad (si el reproductor lo admite, sección 12) y, en ventanas de más de 1100 pt, «Seg. 214 de 1.380» en 11 secondary.
-- La barra de posición no es una forma de onda: es una pista simple.
+- Barra inferior de 56 pt, bgSurface con separador. El texto termina encima: nunca se lee a través.
+- De izquierda a derecha: botón reproducir/pausar de 32 pt (neutro), retroceder 5 s, avanzar 5 s, tiempo actual en SF Mono 13, mapa de turnos, duración total y velocidad.
+- **Mapa de turnos.** La pista dibuja quién habla y cuándo: un tramo por turno con el color del hablante, huecos en los silencios y un contorno discontinuo donde hay voz sin transcribir. Encima, puntos en los favoritos. El cabezal es naranja. Al pasar el puntero dice hablante y tiempo; clic y arrastre mueven la reproducción. Los turnos más estrechos que un punto se juntan. Sin hablantes es una pista gris con los silencios.
+- El mapa y el tiempo se redibujan cuando el cambio se ve: cada segundo o cada milésima de la duración.
 - Sin medios (proyecto sin audio o archivo movido): controles desactivados y texto «El audio original no está disponible» con la ruta esperada en el tooltip. El texto sigue siendo editable.
 
 ### 7.3 Timestamps
 
-- Columna de margen de 88 pt a la izquierda de la columna de texto, alineada con la primera línea del segmento.
-- Formato: `mm:ss` en documentos de menos de una hora, `h:mm:ss` en el resto; SF Mono 11 Medium, cifras tabulares, text.tertiary.
+- Columna de margen de 72 pt a la izquierda de la columna de texto, alineada con la primera línea del segmento.
+- Formato: `mm:ss` en documentos de menos de una hora, `h:mm:ss` en el resto; SF Mono 11 Medium, cifras tabulares, textSecondary.
 - Hover: tooltip con inicio y fin, «00:01:12,400 – 00:01:30,950».
 - Clic: mueve la reproducción al inicio del segmento sin cambiar su estado (si estaba pausada, sigue pausada).
-- Segmento en reproducción: su timestamp pasa a purple.400.
+- Segmento en reproducción: su tiempo pasa a accentText.
+
+**Formato del documento.** El menú «Formato» de la cabecera, igual para todos los documentos, tiene:
+
+- **Marcas de tiempo.** Sin ellas el texto se une en un solo párrafo, o en uno por turno si hay hablantes, y ocupa toda la columna. Clic, doble clic, búsqueda, palabra que suena y desplazamiento funcionan igual: al editar, el segmento abre su recuadro entre el texto de antes y el de después, y al terminar vuelve al párrafo.
+- **Separar en párrafos.** Solo sin marcas de tiempo: corta también en las pausas y en los turnos largos.
+- **Subrayar las palabras dudosas** y **tamaño del texto**, los mismos ajustes de Ajustes › Texto.
+
+**Copiar.** Junto a «Formato», copia todo el texto como se ve (⇧⌘C): con las marcas de tiempo o en párrafos, con los hablantes y en el idioma que se muestra.
 
 ### 7.4 Anatomía de un segmento
 
 ```
- 88 pt                  columna de texto (máx. 680 pt)
+ 72 pt                  columna de texto                          60 pt
 ┌──────────┬───────────────────────────────────────────────────────┐
-│          │ ● MARTA                                    (solo al     │  hablante: 12 Semibold
+│          │ ● Marta                                    (solo al     │  hablante: 12 Semibold
 │ 01:12    │ Texto del segmento a 15/24 pt, que ocupa     cambiar de  │  + forma + color
-│ ★        │ tantas líneas como necesite.                 turno)      │
+│          │ tantas líneas como necesite.                 turno)  ★   │
 │          │                                                  [···]  │  menú en hover
 └──────────┴───────────────────────────────────────────────────────┘
-   ▲ barra de 2 pt purple.X en el borde izquierdo de la columna de texto cuando suena
 ```
 
-- **Hablante:** la etiqueta (forma de 8 pt + nombre en versalitas 12 Semibold con el color del hablante) aparece solo cuando cambia el turno. Segmentos seguidos del mismo hablante se apilan con 12 pt de separación; un cambio de turno añade 20 pt y la etiqueta.
-- **Favorito:** estrella de 11 pt bajo el timestamp, en purple.400 si está marcado; en hover aparece en text.tertiary para marcarla con un clic.
+- **Hablante:** la etiqueta (forma de 8 pt + nombre en 12 Semibold con el color del hablante) aparece solo cuando cambia el turno. Segmentos seguidos del mismo hablante se apilan con 12 pt de separación; un cambio de turno añade 20 pt y la etiqueta.
+- **Favorito:** estrella rellena en textPrimary, en el margen derecho junto al menú; en hover aparece para marcarla con un clic.
 - **Menú del segmento** (botón `···` en hover y clic secundario): Editar, Dividir en el cursor, Unir con el siguiente, Ajustar tiempos…, Favorito, Hablante › (Renombrar…, Fusionar con…, Mostrar en el inspector), Copiar texto, Copiar con timestamp.
 - **Hover:** fondo bg.hover con radio 8 que sobresale 8 pt por cada lado de la columna.
 
@@ -780,13 +772,13 @@ El editor trabaja por segmentos con dos modos: Lectura (se navega y se escucha) 
 
 | Señal | Significado | Aspecto |
 | --- | --- | --- |
-| Segmento seleccionado (modo Lectura) | Destino de las acciones de teclado | Fondo selection.row con radio 8; timestamp en text.secondary |
-| Segmento en Edición | Se está escribiendo en él | Fondo bg.surface, borde 1 px purple.X al 60 %, padding 8 × 12 pt, cursor del sistema |
-| Segmento que suena | Posición del audio | Barra vertical de 2 pt purple.X a la izquierda del texto; timestamp en purple.400 |
-| Palabra activa | Palabra que suena (con timestamps por palabra) | Fondo word.active, radio 3, subrayado de 2 pt purple.400; transición de 80 ms entre palabras |
+| Segmento seleccionado (modo Lectura) | Destino de las acciones de teclado | Fondo selectionRow con radio 8, solo si se elige con el teclado o son varios. Un clic selecciona sin pintar nada |
+| Segmento en Edición | Se está escribiendo en él | Fondo bg.surface, borde de 2 pt accentFill (el único recuadro naranja del texto), padding 8 × 12 pt, cursor del sistema |
+| Segmento que suena | Posición del audio | Tiempo en accentText |
+| Palabra activa | Palabra que suena (con timestamps por palabra) | Fondo wordActive, radio 3, subrayado de 2 pt accentText; transición de 80 ms entre palabras |
 | Coincidencia de búsqueda | Resultado de buscar | Fondo warning al 30 %; la actual al 60 % con contorno de 1 px |
 
-Las cuatro señales pueden coexistir y no se tapan: la selección es un fondo de bloque, la reproducción una barra lateral, la palabra un fondo de palabra y la búsqueda otro tono (ámbar). Sin timestamps por palabra, solo aparece la barra de segmento.
+Las cuatro señales pueden coexistir y no se tapan: la selección es un fondo de bloque, la reproducción el color del tiempo, la palabra un fondo de palabra y la búsqueda otro tono (ámbar). Sin tiempos por palabra, solo cambia el tiempo del segmento.
 
 ### 7.6 Edición del texto
 
@@ -841,7 +833,7 @@ Clic en una palabra en modo Lectura: selecciona el segmento y mueve el audio a e
 
 - Popover de 280 pt anclado al timestamp (⇧⌘T o menú). Dos campos Inicio y Fin en SF Mono con formato `00:01:12,400`, cada uno con stepper (↑/↓ = ±0,1 s; ⇧↑/⇧↓ = ±1 s) y botón «Usar posición actual».
 - Validación en vivo bajo los campos: «El inicio debe ser anterior al fin» (error, bloquea Aplicar) y «Se solapa con el segmento anterior, que termina en 00:01:12,800» (error, bloquea).
-- Botones «Cancelar» y «Aplicar». Al aplicar, el timestamp parpadea una vez en purple.400 (200 ms).
+- Botones «Cancelar» y «Aplicar». Al aplicar, el timestamp parpadea una vez en accentText (200 ms).
 
 ### 7.12 Hablantes en el editor
 
@@ -859,7 +851,7 @@ Clic en una palabra en modo Lectura: selecciona el segmento y mueve el audio a e
 - Lista perezosa: solo se dibujan los segmentos visibles más un margen de 2 pantallas.
 - El historial y la búsqueda abren el documento directamente en la posición pedida, sin dibujar desde el principio.
 - Segmentos de más de 12 líneas: se muestran completos; en Edición el campo crece sin límite y el scroll mantiene la línea del cursor visible.
-- Con más de 500 segmentos aparece en el reproductor «Seg. 214 de 1.380» y el carril del scroll marca favoritos (puntos purple.400 de 4 pt).
+- Los favoritos se ven en el mapa de turnos, que sirve también para saltar a ellos.
 
 ### 7.15 Cuatro experiencias distintas
 
@@ -898,9 +890,9 @@ Error y Recuperable conservan el origen y la configuración; «Reintentar» y «
 | En cola | Fila de «En proceso» | Etiqueta neutra | «En cola · 2.º» | Pista discontinua estática |
 | Esperando modelo | Fila y vista de trabajo | Etiqueta neutra | «Esperando modelo · descargando medium» | Pista discontinua |
 | Descargando contenido | Sheet de URL, fila | Etiqueta info | «Descargando · 34 MB de 80 MB» | Determinado si hay tamaño; si no, indeterminado |
-| Cargando modelo | Fila, vista de trabajo, pie de barra lateral | Etiqueta morada | «Cargando modelo…» | Indeterminado |
-| Preprocesando | Fila, vista de trabajo | Etiqueta morada | «Preprocesando audio · DeepFilter» | Indeterminado |
-| Transcribiendo | Fila, vista de trabajo, menú de barra | Etiqueta morada | «Transcribiendo · 34 %» | Determinado solo si el motor da porcentaje |
+| Cargando modelo | Fila, vista de trabajo, pie de barra lateral | Etiqueta neutra | «Cargando modelo…» | Indeterminado |
+| Preprocesando | Fila, vista de trabajo | Etiqueta neutra | «Preprocesando audio · DeepFilter» | Indeterminado |
+| Transcribiendo | Fila, vista de trabajo, menú de barra | Etiqueta neutra | «Transcribiendo · 34 %» | Determinado solo si el motor da porcentaje |
 | Recibiendo segmentos en vivo | Vista En vivo, panel flotante | Punto record | «Grabando · 12:04» | Tiempo transcurrido, sin porcentaje |
 | Completado | Historial (4 s), aviso | Etiqueta success «Lista» | «Clase\_04 está lista · Abrir» | Ninguno |
 | Cancelado | Desaparece de la cola | Aviso | «Trabajo cancelado · Deshacer» (5 s, si se puede reencolar) | Ninguno |
@@ -969,56 +961,50 @@ El asistente inicial no pide ninguno de estos permisos.
 
 ## 9. Animación de apertura y microinteracciones
 
-La apertura dibuja el símbolo Cruce dentro de la propia ventana en 900 ms: primero llegan los fragmentos, después la línea continua cruza y, al final, el símbolo viaja a su sitio en la zona de importación o se funde con el documento restaurado. La ventana es usable desde el milisegundo 0.
+Regla: lo que se ve cien veces al día no se anima; lo ocasional dura menos de 300 ms; las salidas son más cortas que las entradas. Solo hay dos curvas: entrar `0.23, 1, 0.32, 1` y mover `0.77, 0, 0.175, 1`.
 
 ### 9.1 Composición inicial
 
-- La ventana aparece con la animación normal de macOS, ya con barra de herramientas, historial e inspector en su estado final. No hay splash ni ventana previa.
-- Solo el área de trabajo anima: sobre bg.window, una capa sin interacción (no recibe clics ni teclado) contiene el símbolo a 72 pt (1 unidad = 2,25 pt), centrado al 40 % de la altura, en sus colores sobre oscuro.
-- El contenido real (lienzo de Inicio o documento) ya está montado debajo con opacidad 0.
+- La ventana aparece con la animación normal de macOS y todo su contenido visible y usable desde el primer momento.
+- El símbolo de la zona de importación de Inicio se dibuja en su sitio, una vez por arranque. No viaja ni tapa nada.
 
-### 9.2 Secuencia de apertura normal (900 ms)
+### 9.2 Secuencia de apertura (420 ms)
 
-| Tramo (ms) | Elemento | Cambio | Curva |
-| --- | --- | --- | --- |
-| 0–160 | Fragmento 1 de B (punto) | Escala 0,4 → 1; opacidad 0 → 1 | cubic-bezier(0.2, 0.8, 0.2, 1) |
-| 80–240 | Fragmento 2 de B | Igual | Igual |
-| 160–420 | Tramo continuo de B | Se dibuja desde el centro (16, 16) hasta (25, 25): recorte del trazo 0 → 100 % | cubic-bezier(0.3, 0, 0.1, 1) |
-| 240–500 | Trazo A | Se dibuja de (7, 25) a (25, 7) | cubic-bezier(0.3, 0, 0.1, 1) |
-| 500–620 | Símbolo completo | Pausa | — |
-| 620–900 | Símbolo (destino Inicio) | Viaja a la posición del símbolo de la zona de importación; escala 72 → 40 pt; colores a text.tertiary | cubic-bezier(0.4, 0, 0.2, 1) |
-| 620–900 | Símbolo (destino documento) | Opacidad 1 → 0; escala 1 → 0,92 | cubic-bezier(0.4, 0, 1, 1) |
-| 680–900 | Contenido real | Opacidad 0 → 1; desplazamiento vertical 8 → 0 pt | cubic-bezier(0.2, 0.8, 0.2, 1) |
+| Tramo (ms) | Elemento | Cambio |
+| --- | --- | --- |
+| 0–100 | Fragmento 1 de B (punto) | Aparece |
+| 40–140 | Fragmento 2 de B | Aparece |
+| 80–320 | Tramo continuo de B | Se dibuja desde el centro |
+| 180–420 | Trazo A | Se dibuja |
 
-Relación con la marca: entre 160 y 420 ms el usuario ve exactamente la idea del logo: fragmentos de sonido que, al cruzar el centro, se convierten en línea. En la vista Inicio el símbolo no desaparece: termina siendo el icono de la zona donde se suelta el audio.
+Todos con la curva de entrar.
 
 ### 9.3 Casos
 
-- **Contenido listo antes de 620 ms:** secuencia completa, sin cambios. La animación no espera a nada ni se alarga.
-- **Restauración aún en curso a 620 ms:** el símbolo se queda en pausa; a partir de 900 ms aparece debajo, en 12 secondary, «Abriendo Entrevista con Marta…». Sin barra de progreso. Cuando el documento está listo, se ejecuta la salida (280 ms).
-- **El usuario interactúa antes del final** (clic, tecla, arrastre, menú): la animación salta a su estado final con un fundido de 120 ms. La entrada nunca se pierde: el clic o la tecla llega a su destino porque la capa animada no intercepta eventos.
+- **Se restaura un documento:** no hay animación ni pasa por Inicio.
+- **Reducir movimiento:** el símbolo aparece completo.
 - **La animación no representa carga del modelo.** El modelo se carga al transcribir, con su propio estado.
 
 ### 9.4 Variantes de arranque
 
 | Situación | Comportamiento |
 | --- | --- |
-| Primer arranque | Versión de 1400 ms en el paso Bienvenida del asistente: fragmentos con 140 ms de desfase y trazos de 400 ms. El símbolo se queda a 64 pt sobre el título, que aparece entre 900 y 1200 ms. Sin salida |
+| Primer arranque | Versión de 1400 ms en el paso Bienvenida del asistente: fragmentos con 140 ms de desfase y trazos de 400 ms. El símbolo se queda a 64 pt sobre el título, que está desde el principio |
 | Apertura normal | Secuencia de 9.2 |
 | Reabrir la ventana con la app ya abierta | Sin símbolo: animación estándar de ventana de macOS |
 | Arranque sin ventana (desde tx, Atajos, carpeta vigilada o inicio de sesión) | Sin animación; la ventana se abre normal cuando el usuario la pide |
-| Reducir movimiento | El símbolo aparece completo con un fundido de 150 ms, se mantiene 250 ms y se funde con el contenido en 150 ms (550 ms en total). En Inicio, el símbolo de la zona aparece directamente en su sitio |
+| Reducir movimiento | El símbolo aparece completo, sin animación |
 
 ### 9.5 Microinteracciones
 
 | Interacción | Duración y curva | Comportamiento | Con Reducir movimiento |
 | --- | --- | --- | --- |
-| Hover | 80 ms, lineal | Cambio de fondo a bg.hover | Igual (no es movimiento) |
-| Pulsado | Inmediato al pulsar; 120 ms al soltar | Fondo bg.pressed o purple.700 | Igual |
+| Hover | Sin animación en listas; 80 ms en botones | Cambio de fondo a bgHover | Igual |
+| Pulsado | Inmediato al pulsar; 120 ms al soltar | Fondo bgPressed o accentFillPressed; el botón principal y el de grabar, escala 0,97 | Sin escala |
 | Mostrar u ocultar historial | Animación nativa del split view | Desplaza el área de trabajo | Instantáneo |
-| Abrir inspector | 240 ms, cubic-bezier(0.2, 0.8, 0.2, 1) | Entra desde la derecha; la columna de lectura se recentra | Fundido de 150 ms |
+| Abrir inspector | Nativa con el ratón; sin animación con ⌥⌘I | La columna de lectura se recentra | Instantáneo |
 | Sheets y popovers | Nativos de macOS | Sin personalizar | Nativos |
-| Fichas hacia la cola | 280 ms, cubic-bezier(0.4, 0, 0.2, 1) | Cada ficha se encoge y viaja a su fila de «En proceso» | Fundido de salida y de entrada |
+| Fichas hacia la cola | Al momento | El trabajo entra en la cola y se abre, sin esperar a ninguna animación | Igual |
 | Trabajo completado | 240 ms | La fila baja de «En proceso» a «Hoy»; etiqueta «Lista» 4 s | Cambio instantáneo + etiqueta |
 | Segmento en vivo | 180 ms, ease-out | Opacidad 0 → 1 y desplazamiento 4 → 0 pt | Solo opacidad, 120 ms |
 | Fragmentos de espera | Ciclo de 1,2 s, desfase de 150 ms | Opacidad 0,3 ↔ 1 | Estáticos al 60 % |
@@ -1030,9 +1016,8 @@ Relación con la marca: entre 160 y 420 ms el usuario ve exactamente la idea del
 | Confirmación de exportación | 200 ms + 240 ms | El aviso sube 8 pt con fundido; el check se dibuja en 240 ms; se va con fundido a los 4 s | Solo fundido |
 | Overlay de dictado | 160 ms | Aparece con escala 0,94 → 1; el medidor sigue el nivel real; al transcribir, los fragmentos se alinean en una línea en 220 ms; check de «Pegado» 200 ms | Sin escala ni alineación animada; el medidor sigue activo porque informa |
 | Subtítulos flotantes | 200 ms aparición y ocultación; 120 ms entre frases | Fundidos | Iguales (fundidos breves) |
-| Más opciones | 240 ms | Despliegue de altura | Instantáneo |
 | Seguir la reproducción | 240 ms | Scroll suave | Salto |
-| Aplicar tiempos | 200 ms | El timestamp destella una vez en purple.400 | Cambio de color sin destello |
+| Aplicar tiempos | 200 ms | El tiempo destella una vez en accentText | Cambio de color sin destello |
 
 Lo que no se anima: cambios de pestaña del inspector, filas del historial al filtrar, menús, tooltips, cambios de selección y errores (aparecen sin movimiento para no restarles seriedad).
 
@@ -1044,7 +1029,7 @@ Todo flujo se completa sin ratón, cada estado se entiende sin ver el color y ni
 
 - **Ventana principal (Tab / ⇧Tab):** búsqueda del historial → lista del historial → área de trabajo (lienzo de Inicio o lista de segmentos) → reproductor → inspector. La barra de herramientas es accesible con Acceso total por teclado. Cada lista es una sola parada de Tab; dentro se navega con flechas.
 - **Foco inicial:** en Inicio, «Elegir archivos…»; en un documento, el último segmento visto; en Eliminados, la primera fila.
-- **Indicador:** anillo de foco del sistema en el color de acento. Los segmentos, que son vistas propias, usan un anillo de 2 pt purple.X a 2 pt de distancia con radio 8.
+- **Indicador:** anillo de foco del sistema en el color de acento. Los segmentos no llevan anillo: el que se elige con el teclado tiene el fondo selectionRow, y el naranja queda para el que se edita.
 
 ### 10.2 VoiceOver
 
@@ -1069,23 +1054,23 @@ Todo flujo se completa sin ratón, cada estado se entiende sin ver el color y ni
 ### 10.3 Contraste y estados sin color
 
 - Los ratios y sus límites están en 3.1.
-- Con Aumentar contraste: los bordes pasan a border.strong, text.tertiary a text.secondary, selection.row al 32 % y el anillo de foco a 4 pt.
-- Cada estado lleva forma o texto además del color: etiquetas con palabra, hablantes con forma y nombre, segmento en reproducción con barra lateral, palabra activa con subrayado, errores con icono y título.
+- Con Aumentar contraste: los bordes pasan a border.strong, text.tertiary a text.secondary, selectionRow al 32 % y el anillo de foco a 4 pt.
+- Cada estado lleva forma o texto además del color: etiquetas con palabra, hablantes con forma y nombre, segmento en reproducción con su palabra subrayada, errores con icono y título.
 
 ### 10.4 Tamaño del texto
 
 - La interfaz sigue el tamaño de texto del sistema; la transcripción usa su propio ajuste de cuatro pasos (3.2).
-- Con tamaño Muy grande o con el área de trabajo por debajo de 640 pt, el timestamp deja el margen de 88 pt y se coloca encima del segmento, en la misma línea que el hablante. La columna gana ese ancho.
+- Con tamaño Muy grande o con el área de trabajo por debajo de 640 pt, el tiempo deja el margen de 72 pt y se coloca encima del segmento, en la misma línea que el hablante. La columna gana ese ancho.
 - Las filas del historial crecen con el texto; nunca se recorta un título a menos de 12 caracteres visibles.
 
 ### 10.5 Reducir movimiento y transparencia
 
 - Reducir movimiento: alternativas de la sección 9 en cada animación.
-- Reducir transparencia: barra lateral `#100F14` sólido, panel flotante y overlay de dictado `#1B1A22` sólido, subtítulos `#0E0D12` al 100 %.
+- Reducir transparencia: el sistema adapta el cristal y la barra lateral; los subtítulos pasan al 100 %.
 
 ### 10.6 Áreas de interacción
 
-- Mínimo 28 × 28 pt aunque el icono sea menor: la estrella de favorito (11 pt) tiene un área de 28 × 28 en el margen; el mando de la barra de posición, 28 pt de alto.
+- Mínimo 28 × 28 pt aunque el icono sea menor: la estrella de favorito tiene un área de 28 × 28 en el margen; el mapa de turnos, 28 pt de alto.
 - Las filas responden en todo su ancho, incluidos los márgenes.
 
 ### 10.7 Foco en sheets, popovers y overlays
@@ -1177,7 +1162,7 @@ Las 36 funciones tienen ubicación, punto de entrada y representación; las de s
 | F29 | Quick settings | Inicio, sheet de URL, popover Grabar | Segmentado Clase · Podcast · Entrevista | Personalizado | 6.5 |
 | F30 | Sheet de URL y ventana | Enlace externo transcriptorx:// | Sheet precargado con aviso; open muestra la ventana | — | 6.4, 6.22 |
 | F31 | Barra de menús | Siempre visible | Menú nativo y confirmación de salida | Reposo, grabando, cola activa, reunión | 6.25, 2.4, 4.6 |
-| F32 | Ventana de Ajustes | ⌘ coma, menú de barra | Once secciones | — | 6.20 |
+| F32 | Ventana de Ajustes | ⌘ coma, menú de barra | Doce secciones | — | 6.20 |
 | F33 | Overlay de dictado y Ajustes › Dictado | ⌃⌥Espacio, ⌃⌥D, ⌃⌥R | Cápsula con estados | Escuchando, Transcribiendo, Pegado, sin permiso | 6.23, 8.5 |
 | F34 | Menú Ayuda, Ajustes › Actualizaciones, menú de barra | ⌘U | Ventanas de Sparkle, elemento «Actualización disponible» | Al día, buscando, disponible, error | 6.27 |
 | F35 | Asistente y Diagnóstico | Primer arranque, Ayuda › Diagnóstico | Lista de Homebrew, FFmpeg, whisper, yt-dlp | Comprobando, encontrado, no encontrado | 6.1, 6.27 |

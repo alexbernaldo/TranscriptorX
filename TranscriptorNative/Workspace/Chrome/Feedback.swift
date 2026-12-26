@@ -42,11 +42,11 @@ struct BannerView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: 15))
+                    .font(TX.Typography.icon)
                     .foregroundStyle(tint)
                     .accessibilityHidden(true)
-                (Text(banner.title).font(.system(size: 13, weight: .semibold))
-                 + Text(banner.message.map { "  " + $0 } ?? "").font(.system(size: 13)))
+                (Text(banner.title).font(TX.Typography.uiSemibold.font)
+                 + Text(banner.message.map { "  " + $0 } ?? "").font(TX.Typography.ui.font))
                     .foregroundStyle(TX.Colors.textPrimary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -63,8 +63,7 @@ struct BannerView: View {
                 }
                 ForEach(banner.actions) { action in
                     if banner.kind == .meeting && action.isPrimary {
-                        Button(action.title, action: action.handler)
-                            .buttonStyle(MeetingButtonStyle())
+                        Button(action.title, action: action.handler).buttonStyle(TXPrimaryButtonStyle())
                     } else if action.isPrimary {
                         Button(action.title, action: action.handler).buttonStyle(TXSecondaryButtonStyle())
                     } else {
@@ -73,7 +72,7 @@ struct BannerView: View {
                 }
                 if banner.dismissible {
                     Button { workspace.dismissBanner(key: banner.key) } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "xmark").font(TX.Typography.meta)
                     }
                     .buttonStyle(TXIconButtonStyle(iconSize: 11))
                     .help(TXL.t("common.close", "Cerrar"))
@@ -83,7 +82,7 @@ struct BannerView: View {
             if showDetails, let details = banner.details {
                 ScrollView {
                     Text(details)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(TX.Typography.technical)
                         .foregroundStyle(TX.Colors.textSecondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,22 +93,24 @@ struct BannerView: View {
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
         .padding(.vertical, showDetails ? 8 : 0)
-        .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(tint.opacity(0.12)))
+        .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(TX.Colors.bgElevated))
         .overlay(
             RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)
-                .strokeBorder(tint.opacity(banner.kind == .meeting ? 0.45 : 0.40), lineWidth: 1)
+                .strokeBorder(isProblem ? tint.opacity(0.4) : TX.Colors.border, lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
     }
 
     private var tint: Color {
         switch banner.kind {
-        case .info: return TX.Colors.info
+        case .info: return TX.Colors.textSecondary
         case .warning, .recovery: return TX.Colors.warning
         case .error: return TX.Colors.error
-        case .meeting: return TX.Colors.meeting
+        case .meeting: return TX.Colors.textPrimary
         }
     }
+
+    private var isProblem: Bool { banner.kind != .info && banner.kind != .meeting }
 
     private var icon: String {
         switch banner.kind {
@@ -119,19 +120,6 @@ struct BannerView: View {
         case .meeting: return "calendar.badge.clock"
         case .recovery: return "arrow.counterclockwise"
         }
-    }
-}
-
-/// «Grabar ahora»: the only filled button that is not purple (spec 3.1).
-struct MeetingButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Color(nsColor: TX.Palette.meetingInk))
-            .padding(.horizontal, 14)
-            .frame(height: TX.Size.control)
-            .background(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous)
-                .fill(Color(nsColor: TX.Palette.meeting).opacity(configuration.isPressed ? 0.85 : 1)))
     }
 }
 
@@ -170,7 +158,7 @@ struct ToastView: View {
         HStack(spacing: 8) {
             icon
             Text(toast.text)
-                .font(.system(size: 13))
+                .font(TX.Typography.ui)
                 .foregroundStyle(TX.Colors.textPrimary)
                 .lineLimit(1)
             if let title = toast.actionTitle, let action = toast.action {
@@ -183,9 +171,7 @@ struct ToastView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 36)
-        .background(Capsule().fill(TX.Colors.bgElevated))
-        .txFloatingShadow(cornerRadius: 18)
-        .clipShape(Capsule())
+        .txFloatingSurface(in: Capsule())
         .onAppear {
             if reduceMotion { checkDrawn = 1 } else { withAnimation(.easeOut(duration: 0.24)) { checkDrawn = 1 } }
         }
@@ -200,7 +186,7 @@ struct ToastView: View {
                 .frame(width: 12, height: 12)
                 .accessibilityHidden(true)
         case .info:
-            Image(systemName: "info.circle").foregroundStyle(TX.Colors.info).accessibilityHidden(true)
+            Image(systemName: "info.circle").foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
         case .warning:
             Image(systemName: "exclamationmark.triangle").foregroundStyle(TX.Colors.warning).accessibilityHidden(true)
         case .error:

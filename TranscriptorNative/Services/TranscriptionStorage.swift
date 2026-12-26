@@ -15,7 +15,10 @@ final class TranscriptionStorage {
     private let fileManager = FileManager.default
 
     // Storage directory inside Application Support
-    private var storageDirectory: URL {
+    static var storageDirectory: URL {
+        let fileManager = FileManager.default
+        // The tests run inside the app: they must never open the history of the user.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil, !FullAppCheck.isOn { return testDirectory }
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let appFolder = appSupport.appendingPathComponent("TranscriptorNative", isDirectory: true)
 
@@ -27,36 +30,50 @@ final class TranscriptionStorage {
         return appFolder
     }
 
+    private static let testDirectory: URL = {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("transcriptor_tests_\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+
+    var storageDirectory: URL { Self.storageDirectory }
+
     private var db: TranscriptionDatabase { TranscriptionDatabase.shared }
 
     private init() {}
 
-    private func postDidChange() {
+    /// `ids` says which documents have changed; nil when it can be any.
+    private func postDidChange(_ ids: [UUID]? = nil) {
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .transcriptionsDidChange, object: nil)
+            NotificationCenter.default.post(name: .transcriptionsDidChange, object: nil, userInfo: ids.map { [Self.changedIds: $0] })
         }
     }
 
+    static let changedIds = "ids"
+
     // MARK: - Public API
 
-    /// Load all saved transcriptions (activas; la papelera está en `loadTrash()`)
-    func loadTranscriptions() -> [Transcription] {
-        db.loadAll()
-    }
+    /// Rows of the active history, without the documents.
+    func loadItems() -> [HistoryItem] { db.items() }
 
-    /// Upserts diferenciales de los indicados (no borra filas ausentes:
-    /// preserva la papelera y otros registros).
-    func saveTranscriptions(_ transcriptions: [Transcription]) {
-        transcriptions.forEach { db.upsert($0) }
-        AppLogger.shared.log("Saved \(transcriptions.count) transcriptions to storage", category: .app)
-        postDidChange()
+    /// Completes the rows of earlier versions; true when the list has to be read again.
+    func completeOldRows() -> Bool { db.completeOldRows() }
+
+    /// Applies a change to the latest version of one transcription.
+    @discardableResult
+    func update(id: UUID, _ change: (inout Transcription) -> Void) -> Transcription? {
+        // Otherwise a change of the editor that is waiting would undo this one.
+        DocumentSaver.shared.flush()
+        guard let updated = db.update(id: id, change) else { return nil }
+        postDidChange([id])
+        return updated
     }
 
     /// Add or update a single transcription
     @discardableResult
     func saveTranscription(_ transcription: Transcription) -> Bool {
         let ok = db.upsert(transcription)
-        postDidChange()
+        postDidChange([transcription.id])
         return ok
     }
 
@@ -66,10 +83,6 @@ final class TranscriptionStorage {
         db.upsert(transcription)
     }
 
-    func loadTrashEntries() -> [(transcription: Transcription, deletedAt: Date)] {
-        db.loadTrashEntries()
-    }
-
     func find(id: UUID) -> Transcription? { db.find(id: id) }
 
     var migrationOutcome: TranscriptionDatabase.MigrationOutcome { db.migrationOutcome }
@@ -77,44 +90,36 @@ final class TranscriptionStorage {
     /// Soft-delete: pasa la transcripción a la papelera (#18).
     /// Papelera: el audio se elimina en purgeTrash/deleteForever (#18).
     func deleteTranscription(id: UUID) {
+        // A change that is still waiting would bring it back.
+        DocumentSaver.shared.flush()
         db.setDeleted(id: id, at: Date())
-        postDidChange()
+        postDidChange([id])
     }
 
     /// Toggle favorite status
     func toggleFavorite(id: UUID) -> Transcription? {
-        guard var transcription = db.find(id: id) else { return nil }
-        transcription.isFavorite.toggle()
-        db.upsert(transcription)
-        postDidChange()
-        return transcription
-    }
-
-    /// Clear all transcriptions (activos + papelera)
-    func clearAll() {
-        db.clearAll()
-        AppLogger.shared.log("Cleared all transcriptions from storage", category: .app)
-        postDidChange()
+        update(id: id) { $0.isFavorite.toggle() }
     }
 
     // MARK: - Trash API (#18)
 
     /// Transcripciones en la papelera, ordenadas por fecha de borrado.
-    func loadTrash() -> [Transcription] {
-        db.loadTrash()
-    }
+    func loadTrash() -> [(id: UUID, title: String, deletedAt: Date)] { db.trash() }
 
     /// Restaura una transcripción de la papelera al historial activo.
     func restoreTranscription(id: UUID) {
         db.setDeleted(id: id, at: nil)
-        postDidChange()
+        postDidChange([id])
     }
 
-    /// Borrado definitivo: fila + audio persistido.
+    /// Borrado definitivo: fila, audio guardado y grabación original.
     func deleteForever(id: UUID) {
+        DocumentSaver.shared.discard(id)
+        let recording = db.find(id: id)?.recordingURL
         db.removeForever(id: id)
         deleteAudioFile(for: id)
-        postDidChange()
+        if let recording { RecoveryManager.shared.deleteRecording(recording) }
+        postDidChange([id])
     }
 
     /// Purga automática por retención (días en UserDefaults `trashRetentionDays`, default 30).
@@ -122,13 +127,16 @@ final class TranscriptionStorage {
         let days = UserDefaults.standard.object(forKey: "trashRetentionDays") as? Int ?? 30
         let purged = db.purgeTrash(olderThanDays: days)
         guard !purged.isEmpty else { return }
-        purged.forEach { deleteAudioFile(for: $0) }
+        for document in purged {
+            deleteAudioFile(for: document.id)
+            if let recording = document.recording { RecoveryManager.shared.deleteRecording(recording) }
+        }
         AppLogger.shared.log("Purged \(purged.count) trashed transcriptions", category: .app)
-        postDidChange()
+        postDidChange(purged.map(\.id))
     }
 
     /// Búsqueda a nivel de texto sobre el historial activo (FTS5, con fallback LIKE).
-    func searchTranscriptions(matching query: String) -> [Transcription] {
+    func searchTranscriptions(matching query: String) -> [TranscriptionDatabase.Found] {
         db.search(matching: query)
     }
 
@@ -161,19 +169,16 @@ final class TranscriptionStorage {
         }
     }
 
-    /// Delete persisted audio file
+    /// Deletes the saved audio, whatever its format.
     func deleteAudioFile(for transcriptionId: UUID) {
-        let audioFolder = storageDirectory.appendingPathComponent("audio", isDirectory: true)
-
-        // Try common extensions
-        let extensions = ["mp3", "wav", "m4a", "mp4", "mov", "aac", "ogg", "flac"]
-
-        for ext in extensions {
-            let fileURL = audioFolder.appendingPathComponent("\(transcriptionId.uuidString).\(ext)")
-            if fileManager.fileExists(atPath: fileURL.path) {
-                try? fileManager.removeItem(at: fileURL)
-                AppLogger.shared.log("Deleted audio file: \(fileURL.lastPathComponent)", category: .app)
-                break
+        let folder = storageDirectory.appendingPathComponent("audio", isDirectory: true)
+        let files = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.deletingPathExtension().lastPathComponent == transcriptionId.uuidString {
+            do {
+                try fileManager.removeItem(at: file)
+                AppLogger.shared.log("Deleted audio file: \(file.lastPathComponent)", category: .app)
+            } catch {
+                AppLogger.shared.logError(error, context: "Could not delete \(file.lastPathComponent)", category: .app)
             }
         }
     }

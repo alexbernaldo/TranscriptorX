@@ -4,6 +4,19 @@ import AVFoundation
 import Combine
 import CoreAudio
 
+/// What changes all the time while it records. It is apart so that only the clock and the level are drawn again,
+/// and not the window, the menus and the rest of what follows the recorder.
+@MainActor
+final class RecordingMeter: ObservableObject {
+    /// From 0 to 1, some 15 times a second. Not published: who shows the time would be drawn with each change of the level.
+    let level = CurrentValueSubject<Float, Never>(0)
+    @Published private(set) var seconds: TimeInterval = 0
+
+    fileprivate func show(seconds newValue: TimeInterval) {
+        if seconds != newValue { seconds = newValue }
+    }
+}
+
 /// Records system audio using ScreenCaptureKit (macOS 13+)
 /// No external drivers needed - captures any audio playing on the Mac
 /// Integrates with RecoveryManager for crash-proof recordings
@@ -19,14 +32,14 @@ class SystemAudioRecorder: NSObject, ObservableObject {
     
     @Published var isRecording = false
     @Published var isPaused = false
-    @Published var recordingDuration: TimeInterval = 0
-    @Published var audioLevel: Float = 0 // 0.0 to 1.0 for visualizer
-    @Published var waveformData: [Float] = Array(repeating: 0, count: 50) // For waveform viz
+    let meter = RecordingMeter()
+    var recordingDuration: TimeInterval = 0 {
+        didSet { meter.show(seconds: recordingDuration.rounded(.down)) }
+    }
     @Published var errorMessage: String?
     @Published var hasPermission: Bool = false
     @Published var recordedFileURL: URL?
     @Published var recordingState: RecordingState = .idle
-    @Published var isNormalizing: Bool = false
     
     // MARK: - Available Microphones
     
@@ -55,13 +68,15 @@ class SystemAudioRecorder: NSObject, ObservableObject {
     enum AudioSource: String, CaseIterable, Identifiable {
         case system = "system"
         case microphone = "microphone"
+        case meeting = "meeting"
         
         var id: String { rawValue }
         
         var displayName: String {
             switch self {
-            case .system: return "Audio del Sistema"
-            case .microphone: return "Micrófono"
+            case .system: return TXL.t("record.source.system", "Audio del sistema")
+            case .microphone: return TXL.t("record.source.mic", "Micrófono")
+            case .meeting: return TXL.t("record.source.meeting", "Reunión")
             }
         }
         
@@ -69,13 +84,15 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             switch self {
             case .system: return "speaker.wave.3.fill"
             case .microphone: return "mic.fill"
+            case .meeting: return "person.2.wave.2.fill"
             }
         }
         
         var description: String {
             switch self {
-            case .system: return "Zoom, YouTube, Spotify, etc."
-            case .microphone: return "Dictado, reuniones presenciales"
+            case .system: return TXL.t("record.source.system.desc", "Zoom, YouTube, Spotify, etc.")
+            case .microphone: return TXL.t("record.source.mic.desc", "Dictado, reuniones presenciales")
+            case .meeting: return TXL.t("record.source.meeting.desc", "Sistema + Micrófono")
             }
         }
     }
@@ -84,7 +101,7 @@ class SystemAudioRecorder: NSObject, ObservableObject {
         didSet {
             // When source changes, just refresh microphone list if needed
             // Permissions are checked when user starts recording
-            if selectedSource == .microphone {
+            if selectedSource == .microphone || selectedSource == .meeting {
                 refreshMicrophoneList()
             }
         }
@@ -92,7 +109,14 @@ class SystemAudioRecorder: NSObject, ObservableObject {
     
     /// Recibe el audio capturado (hilo de audio) para el texto en vivo de Nemotron.
     /// El archivo grabado no cambia: es una copia de lectura.
+    private static let levelInterval: TimeInterval = 1 / 15
+    private var lastLevel: TimeInterval = 0
     nonisolated(unsafe) var liveAudioTap: ((AVAudioPCMBuffer) -> Void)?
+
+    /// Monotonic presentation time calculation for audio buffers.
+    nonisolated static func presentationTime(samplesWritten: Int64, sampleRate: Double = 16000) -> CMTime {
+        MeetingAudioMixer.presentationTime(samplesWritten: samplesWritten, sampleRate: sampleRate)
+    }
 
     // MARK: - Private Properties
     
@@ -100,13 +124,31 @@ class SystemAudioRecorder: NSObject, ObservableObject {
     private var streamOutput: AudioStreamOutput?
     private var assetWriter: AVAssetWriter?
     private var audioInput: AVAssetWriterInput?
-    private var systemSessionStarted = false
+    private var systemSamplesWritten: Int64 = 0
     private var micSamplesWritten: Int64 = 0
+    private var meetingSamplesWritten: Int64 = 0
+    private var mixer: MeetingAudioMixer?
+    private var tracksWriter: MeetingTracks.Writer?
+    private let writerLock = NSLock()
     private var audioEngine: AVAudioEngine?
     private var audioConverter: AVAudioConverter?
     private var durationTimer: Timer?
     private var flushTimer: Timer?
     private var startTime: Date?
+
+    private func appendPCM(_ buffer: AVAudioPCMBuffer, counter: inout Int64) {
+        guard buffer.frameLength > 0 else { return }
+        let pts = Self.presentationTime(samplesWritten: counter, sampleRate: buffer.format.sampleRate)
+        counter += Int64(buffer.frameLength)
+        
+        if let sampleBuffer = buffer.toCMSampleBuffer(presentationTimeStamp: pts) {
+            writerLock.lock()
+            if audioInput?.isReadyForMoreMediaData == true {
+                audioInput?.append(sampleBuffer)
+            }
+            writerLock.unlock()
+        }
+    }
     
     /// Target sample rate for Whisper (16kHz is optimal)
     private let targetSampleRate: Double = 16000
@@ -292,6 +334,9 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             await checkMicrophonePermission()
         case .system:
             await checkScreenCapturePermission()
+        case .meeting:
+            await checkMicrophonePermission()
+            await checkScreenCapturePermission()
         }
         
         updatePermissionStatus()
@@ -303,6 +348,8 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             hasPermission = hasMicrophonePermission
         case .system:
             hasPermission = hasScreenCapturePermission
+        case .meeting:
+            hasPermission = hasMicrophonePermission && hasScreenCapturePermission
         }
     }
     
@@ -341,6 +388,14 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             await requestMicrophonePermission()
         case .system:
             await requestScreenCapturePermission()
+        case .meeting:
+            if !hasMicrophonePermission {
+                await requestMicrophonePermission()
+            }
+            if !hasScreenCapturePermission {
+                await requestScreenCapturePermission()
+            }
+            updatePermissionStatus()
         }
     }
     
@@ -392,15 +447,32 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             if !hasPermission {
                 switch selectedSource {
                 case .microphone:
-                    errorMessage = localized(
-                        "Se requiere permiso de micrófono. Actívalo en Configuración del Sistema → Privacidad y Seguridad → Micrófono.",
-                        "Microphone permission is required. Enable it in System Settings → Privacy & Security → Microphone."
+                    errorMessage = TXL.t(
+                        "record.permission.mic",
+                        "Se requiere permiso de micrófono. Actívalo en Configuración del Sistema → Privacidad y Seguridad → Micrófono."
                     )
                 case .system:
-                    errorMessage = localized(
-                        "Se requiere permiso de Grabación de Pantalla. Actívalo en Configuración del Sistema → Privacidad y Seguridad → Grabación de Pantalla.",
-                        "Screen Recording permission is required. Enable it in System Settings → Privacy & Security → Screen Recording."
+                    errorMessage = TXL.t(
+                        "record.permission.screen",
+                        "Se requiere permiso de Grabación de Pantalla. Actívalo en Configuración del Sistema → Privacidad y Seguridad → Grabación de Pantalla."
                     )
+                case .meeting:
+                    if !hasMicrophonePermission && !hasScreenCapturePermission {
+                        errorMessage = TXL.t(
+                            "record.permission.meeting.both",
+                            "Se requieren permisos de Micrófono y Grabación de Pantalla. Actívalos en Ajustes del Sistema → Privacidad y Seguridad."
+                        )
+                    } else if !hasMicrophonePermission {
+                        errorMessage = TXL.t(
+                            "record.permission.meeting.mic",
+                            "Se requiere permiso de Micrófono para el modo Reunión. Actívalo en Ajustes del Sistema → Privacidad y Seguridad → Micrófono."
+                        )
+                    } else {
+                        errorMessage = TXL.t(
+                            "record.permission.meeting.screen",
+                            "Se requiere permiso de Grabación de Pantalla para el modo Reunión. Actívalo en Ajustes del Sistema → Privacidad y Seguridad → Grabación de Pantalla."
+                        )
+                    }
                 }
                 recordingState = .failed(error: .permissionDenied)
                 AppLogger.shared.log("Permission denied for \(selectedSource.rawValue)", level: .warning, category: .recording)
@@ -424,6 +496,8 @@ class SystemAudioRecorder: NSObject, ObservableObject {
                 try await startSystemAudioCapture(outputURL: audioURL)
             case .microphone:
                 try await startMicrophoneCapture(outputURL: audioURL)
+            case .meeting:
+                try await startMeetingCapture(outputURL: audioURL)
             }
             
             isRecording = true
@@ -479,11 +553,13 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             await stopSystemAudioCapture()
         case .microphone:
             await stopMicrophoneCapture()
+        case .meeting:
+            await stopMeetingCapture()
         }
         
         isRecording = false
         isPaused = false
-        audioLevel = 0
+        meter.level.send(0)
         
         // Complete recovery session
         if let sessionId = currentSessionId, let fileURL = recordedFileURL {
@@ -522,11 +598,13 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             await stopSystemAudioCapture()
         case .microphone:
             await stopMicrophoneCapture()
+        case .meeting:
+            await stopMeetingCapture()
         }
         
         isRecording = false
         isPaused = false
-        audioLevel = 0
+        meter.level.send(0)
         recordingDuration = 0
         
         // Cancel recovery session and delete temp file
@@ -539,6 +617,7 @@ class SystemAudioRecorder: NSObject, ObservableObject {
         // Delete temp file if exists
         if let url = recordedFileURL {
             try? FileManager.default.removeItem(at: url)
+            RecordingCompanions.remove(of: url)
         }
         recordedFileURL = nil
         recordingState = .idle
@@ -548,12 +627,13 @@ class SystemAudioRecorder: NSObject, ObservableObject {
         guard isRecording, !isPaused else { return }
         isPaused = true
         stopDurationTimer()
-        // Note: SCStream doesn't support pause, we just stop the timer
+        mixer?.discardPendingSystemAudio()
     }
     
     func resumeRecording() {
         guard isRecording, isPaused else { return }
         isPaused = false
+        mixer?.discardPendingSystemAudio()
         startDurationTimer()
     }
     
@@ -605,9 +685,9 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             assetWriter?.add(audioInput)
         }
         
-        // La sesión empieza en la marca de tiempo de la primera muestra (ScreenCaptureKit usa el reloj del sistema).
-        systemSessionStarted = false
+        systemSamplesWritten = 0
         assetWriter?.startWriting()
+        assetWriter?.startSession(atSourceTime: .zero)
         
         // Create stream output handler
         streamOutput = AudioStreamOutput { [weak self] sampleBuffer in
@@ -644,7 +724,7 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             if writer.status == .completed {
                 AppLogger.shared.log("System audio asset writer completed successfully", level: .info, category: .recording)
             } else if writer.status == .failed {
-                let errorMsg = writer.error?.localizedDescription ?? "Unknown error"
+                let errorMsg = writer.error?.localizedDescription ?? localized("error desconocido", "unknown error")
                 AppLogger.shared.log("System audio asset writer failed: \(errorMsg)", level: .error, category: .recording)
                 errorMessage = localized(
                     "Error al guardar la grabación: \(errorMsg)",
@@ -661,20 +741,13 @@ class SystemAudioRecorder: NSObject, ObservableObject {
     
     private func handleAudioSample(_ sampleBuffer: CMSampleBuffer) {
         guard !isPaused else { return }
+        guard let pcm = AVAudioPCMBuffer.fromSampleBuffer(sampleBuffer), pcm.frameLength > 0 else { return }
         
-        // Write to file
-        if !systemSessionStarted {
-            systemSessionStarted = true
-            assetWriter?.startSession(atSourceTime: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
-        }
-        if audioInput?.isReadyForMoreMediaData == true {
-            audioInput?.append(sampleBuffer)
-        }
-        if let tap = liveAudioTap, let pcm = AVAudioPCMBuffer.fromSampleBuffer(sampleBuffer) { tap(pcm) }
+        appendPCM(pcm, counter: &systemSamplesWritten)
+        liveAudioTap?(pcm)
         
         // Calculate audio level and waveform for visualizer
-        updateAudioLevel(from: sampleBuffer)
-        updateWaveform(from: sampleBuffer)
+        show(pcm)
     }
     
     // MARK: - Microphone Capture (AVAudioEngine) - Optimized for Whisper
@@ -890,20 +963,10 @@ class SystemAudioRecorder: NSObject, ObservableObject {
         
         guard convertedBuffer.frameLength > 0 else { return }
         
-        let pts = CMTime(value: micSamplesWritten, timescale: CMTimeScale(targetFormat.sampleRate))
-        micSamplesWritten += Int64(convertedBuffer.frameLength)
-        
-        // Convert to CMSampleBuffer and write
-        if let sampleBuffer = convertedBuffer.toCMSampleBuffer(presentationTimeStamp: pts) {
-            if audioInput?.isReadyForMoreMediaData == true {
-                audioInput?.append(sampleBuffer)
-            }
-        }
-        
+        appendPCM(convertedBuffer, counter: &micSamplesWritten)
         liveAudioTap?(convertedBuffer)
         // Update audio level and waveform
-        updateAudioLevelFromBuffer(convertedBuffer)
-        updateWaveformFromBuffer(convertedBuffer)
+        show(convertedBuffer)
     }
     
     private func stopMicrophoneCapture() async {
@@ -923,7 +986,7 @@ class SystemAudioRecorder: NSObject, ObservableObject {
             if writer.status == .completed {
                 AppLogger.shared.log("Asset writer completed successfully", level: .info, category: .recording)
             } else if writer.status == .failed {
-                let errorMsg = writer.error?.localizedDescription ?? "Unknown error"
+                let errorMsg = writer.error?.localizedDescription ?? localized("error desconocido", "unknown error")
                 AppLogger.shared.log("Asset writer failed: \(errorMsg)", level: .error, category: .recording)
                 errorMessage = localized(
                     "Error al guardar la grabación: \(errorMsg)",
@@ -941,88 +1004,288 @@ class SystemAudioRecorder: NSObject, ObservableObject {
     private func handleMicrophoneBuffer(_ buffer: AVAudioPCMBuffer) {
         guard !isPaused, buffer.frameLength > 0 else { return }
         
-        let pts = CMTime(value: micSamplesWritten, timescale: CMTimeScale(buffer.format.sampleRate))
-        micSamplesWritten += Int64(buffer.frameLength)
+        appendPCM(buffer, counter: &micSamplesWritten)
+        liveAudioTap?(buffer)
+        // Update audio level and waveform
+        show(buffer)
+    }
+    
+    // MARK: - Meeting Capture (System + Microphone Mixed)
+    
+    private func startMeetingCapture(outputURL: URL) async throws {
+        // Set selected microphone BEFORE creating AVAudioEngine
+        if let selectedMic = selectedMicrophone {
+            if !selectedMic.isDefault {
+                try setInputDevice(deviceID: selectedMic.id)
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            AppLogger.shared.log("Meeting: using microphone: \(selectedMic.name)", level: .info, category: .recording)
+        }
         
-        // Convert buffer to CMSampleBuffer for asset writer
-        if let sampleBuffer = buffer.toCMSampleBuffer(presentationTimeStamp: pts) {
-            if audioInput?.isReadyForMoreMediaData == true {
-                audioInput?.append(sampleBuffer)
+        var engine = AVAudioEngine()
+        var inputNode = engine.inputNode
+        var hwFormat = inputNode.inputFormat(forBus: 0)
+        var nativeFormat = inputNode.outputFormat(forBus: 0)
+        
+        if hwFormat.sampleRate != nativeFormat.sampleRate || hwFormat.sampleRate <= 0 || hwFormat.channelCount == 0 {
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            engine = AVAudioEngine()
+            inputNode = engine.inputNode
+            hwFormat = inputNode.inputFormat(forBus: 0)
+            nativeFormat = inputNode.outputFormat(forBus: 0)
+        }
+        
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0,
+              nativeFormat.sampleRate > 0, nativeFormat.channelCount > 0 else {
+            throw RecordingError.audioEngineFailure(
+                localized(
+                    "El micrófono seleccionado no está disponible en este momento",
+                    "The selected microphone is currently unavailable"
+                )
+            )
+        }
+        
+        // Voice Processing (Echo Cancellation)
+        do {
+            try inputNode.setVoiceProcessingEnabled(true)
+            if #available(macOS 14.0, *) {
+                inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            }
+            AppLogger.shared.log("Voice processing enabled for meeting", level: .info, category: .recording)
+        } catch {
+            AppLogger.shared.log("Voice processing could not be enabled: \(error)", level: .warning, category: .recording)
+        }
+        
+        audioEngine = engine
+        
+        // Target format for mic conversion: 16kHz mono Float32
+        guard let micTargetFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: targetSampleRate,
+            channels: 1,
+            interleaved: false
+        ) else {
+            throw RecordingError.audioEngineFailure(
+                localized("No se pudo crear el formato de audio objetivo", "Could not create target audio format")
+            )
+        }
+        
+        guard let converter = AVAudioConverter(from: nativeFormat, to: micTargetFormat) else {
+            throw RecordingError.audioEngineFailure(
+                localized("No se pudo crear el convertidor de audio", "Could not create audio converter")
+            )
+        }
+        audioConverter = converter
+        
+        // Setup asset writer with 16kHz mono Linear PCM Int16
+        let wavURL = outputURL.deletingPathExtension().appendingPathExtension("wav")
+        assetWriter = try AVAssetWriter(outputURL: wavURL, fileType: .wav)
+        
+        let audioSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: targetSampleRate,
+            AVNumberOfChannelsKey: targetChannels,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        
+        audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        audioInput?.expectsMediaDataInRealTime = true
+        
+        if let audioInput = audioInput, assetWriter?.canAdd(audioInput) == true {
+            assetWriter?.add(audioInput)
+        }
+        
+        meetingSamplesWritten = 0
+        assetWriter?.startWriting()
+        assetWriter?.startSession(atSourceTime: .zero)
+        
+        guard let int16Format = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: targetSampleRate,
+            channels: AVAudioChannelCount(targetChannels),
+            interleaved: true
+        ) else {
+            throw RecordingError.audioEngineFailure(
+                localized("No se pudo crear el formato de audio objetivo", "Could not create target audio format")
+            )
+        }
+        
+        // Each voice is also kept apart, to transcribe both when they speak at once.
+        do {
+            tracksWriter = try MeetingTracks.Writer(url: MeetingTracks.url(beside: wavURL), sampleRate: targetSampleRate)
+        } catch {
+            AppLogger.shared.logError(error, context: "Meeting recorded without separate tracks", category: .recording)
+        }
+
+        // Initialize mixer
+        mixer = MeetingAudioMixer(
+            sampleRate: targetSampleRate, maxSystemBacklog: 8000,
+            onTracks: { [tracksWriter] in tracksWriter?.append(microphone: $0, system: $1) }
+        ) { [weak self] mixedSamples in
+            guard let self = self, !mixedSamples.isEmpty else { return }
+            let count = mixedSamples.count
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: int16Format, frameCapacity: AVAudioFrameCount(count)) else { return }
+            buffer.frameLength = AVAudioFrameCount(count)
+            if let int16Data = buffer.int16ChannelData?[0] {
+                for i in 0..<count {
+                    let clamped = max(-1.0, min(1.0, mixedSamples[i]))
+                    int16Data[i] = Int16(clamped * 32767.0)
+                }
+            }
+            
+            self.appendPCM(buffer, counter: &self.meetingSamplesWritten)
+            self.liveAudioTap?(buffer)
+            self.show(buffer)
+        }
+        
+        // Start system audio capture (SCStream)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let display = content.displays.first else {
+            throw RecordingError.noDisplayAvailable
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        
+        let config = SCStreamConfiguration()
+        config.capturesAudio = true
+        config.excludesCurrentProcessAudio = true
+        config.sampleRate = 16000
+        config.channelCount = 1
+        config.width = 2
+        config.height = 2
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        config.showsCursor = false
+        
+        streamOutput = AudioStreamOutput { [weak self] sampleBuffer in
+            self?.handleMeetingSystemSample(sampleBuffer)
+        }
+        
+        stream = SCStream(filter: filter, configuration: config, delegate: nil)
+        try stream?.addStreamOutput(streamOutput!, type: .audio, sampleHandlerQueue: .global(qos: .userInitiated))
+        try await stream?.startCapture()
+        
+        // Start microphone capture tap
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
+            self?.handleMeetingMicrophoneBuffer(buffer, targetFormat: micTargetFormat)
+        }
+        
+        try engine.start()
+        startFlushTimer()
+        
+        recordedFileURL = wavURL
+        AppLogger.shared.log("Meeting capture started at \(targetSampleRate)Hz mono, output: \(wavURL.path)", level: .info, category: .recording)
+    }
+    
+    private func handleMeetingSystemSample(_ sampleBuffer: CMSampleBuffer) {
+        guard !isPaused else { return }
+        guard let pcm = AVAudioPCMBuffer.fromSampleBuffer(sampleBuffer), pcm.frameLength > 0 else { return }
+        let samples = pcm.toFloatArray()
+        mixer?.appendSystem(samples)
+    }
+    
+    private func handleMeetingMicrophoneBuffer(_ buffer: AVAudioPCMBuffer, targetFormat: AVAudioFormat) {
+        guard !isPaused, buffer.frameLength > 0 else { return }
+        
+        let converter: AVAudioConverter
+        if let existing = audioConverter, existing.inputFormat == buffer.format {
+            converter = existing
+        } else if let created = AVAudioConverter(from: buffer.format, to: targetFormat) {
+            audioConverter = created
+            converter = created
+        } else {
+            return
+        }
+        
+        let ratio = targetFormat.sampleRate / buffer.format.sampleRate
+        let outputCapacity = max(1, AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)))
+        guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outputCapacity) else { return }
+        
+        var error: NSError?
+        var hasProvidedData = false
+        converter.convert(to: converted, error: &error) { _, outStatus in
+            if hasProvidedData {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            hasProvidedData = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+        
+        if let error = error {
+            AppLogger.shared.log("Meeting mic conversion error: \(error)", level: .warning, category: .recording)
+            return
+        }
+        
+        guard converted.frameLength > 0, let channelData = converted.floatChannelData?[0] else { return }
+        let samples = Array(UnsafeBufferPointer(start: channelData, count: Int(converted.frameLength)))
+        mixer?.appendMicrophone(samples)
+    }
+    
+    private func stopMeetingCapture() async {
+        stopFlushTimer()
+        
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        audioEngine?.stop()
+        audioEngine = nil
+        audioConverter = nil
+        
+        do {
+            try await stream?.stopCapture()
+        } catch {
+            AppLogger.shared.log("Error stopping stream: \(error)", level: .warning, category: .recording)
+        }
+        stream = nil
+        streamOutput = nil
+        
+        // Write energy profile before resetting mixer
+        if let data = try? mixer?.energyProfileData(), let url = recordedFileURL {
+            let energyURL = RecordingCompanions.energy(of: url)
+            do {
+                try data.write(to: energyURL, options: .atomic)
+                AppLogger.shared.log("Meeting energy profile written: \(energyURL.path)", level: .info, category: .recording)
+            } catch {
+                AppLogger.shared.log("Failed to write meeting energy profile: \(error)", level: .warning, category: .recording)
             }
         }
         
-        liveAudioTap?(buffer)
-        // Update audio level and waveform
-        updateAudioLevelFromBuffer(buffer)
-        updateWaveformFromBuffer(buffer)
+        mixer?.reset()
+        mixer = nil
+        tracksWriter?.finish()
+        tracksWriter = nil
+        
+        audioInput?.markAsFinished()
+        
+        if let writer = assetWriter {
+            await writer.finishWriting()
+            if writer.status == .completed {
+                AppLogger.shared.log("Meeting asset writer completed successfully", level: .info, category: .recording)
+            } else if writer.status == .failed {
+                let errorMsg = writer.error?.localizedDescription ?? localized("error desconocido", "unknown error")
+                AppLogger.shared.log("Meeting asset writer failed: \(errorMsg)", level: .error, category: .recording)
+                errorMessage = localized(
+                    "Error al guardar la grabación: \(errorMsg)",
+                    "Error saving recording: \(errorMsg)"
+                )
+            }
+        }
+        
+        assetWriter = nil
+        audioInput = nil
+        
+        AppLogger.shared.log("Meeting capture stopped", category: .recording)
     }
     
     // MARK: - Audio Level Visualization
     
-    private func updateAudioLevel(from sampleBuffer: CMSampleBuffer) {
-        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
-        
-        var length = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPointer)
-        
-        guard let data = dataPointer else { return }
-        
-        // Calculate RMS level
-        var sum: Float = 0
-        let samples = length / 2 // 16-bit samples
-        
-        data.withMemoryRebound(to: Int16.self, capacity: samples) { ptr in
-            for i in 0..<samples {
-                let sample = Float(ptr[i]) / Float(Int16.max)
-                sum += sample * sample
-            }
-        }
-        
-        let rms = sqrt(sum / Float(max(samples, 1)))
-        let level = min(1.0, rms * 3) // Amplify for visibility
-        
-        DispatchQueue.main.async {
-            self.audioLevel = level
-        }
-    }
-    
-    /// Update waveform data from CMSampleBuffer (for system audio)
-    private func updateWaveform(from sampleBuffer: CMSampleBuffer) {
-        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
-        
-        var length = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPointer)
-        
-        guard let data = dataPointer else { return }
-        
-        let samples = length / 2 // 16-bit samples
-        let samplesPerPoint = max(1, samples / 30)
-        var newWaveform: [Float] = []
-        
-        data.withMemoryRebound(to: Int16.self, capacity: samples) { ptr in
-            for i in stride(from: 0, to: min(samples, 30 * samplesPerPoint), by: samplesPerPoint) {
-                var sum: Float = 0
-                let count = min(samplesPerPoint, samples - i)
-                for j in 0..<count {
-                    let sample = abs(Float(ptr[i + j]) / Float(Int16.max))
-                    sum += sample
-                }
-                let avg = sum / Float(count)
-                newWaveform.append(min(1.0, avg * 4)) // Amplify for visibility
-            }
-        }
-        
-        DispatchQueue.main.async {
-            // Smooth transition
-            for i in 0..<min(newWaveform.count, self.waveformData.count) {
-                self.waveformData[i] = self.waveformData[i] * 0.3 + newWaveform[i] * 0.7
-            }
-        }
-    }
-    
-    private func updateAudioLevelFromBuffer(_ buffer: AVAudioPCMBuffer) {
+    /// Shows its level. A meeting brings 50 buffers a second, more than the eye needs.
+    func show(_ buffer: AVAudioPCMBuffer) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastLevel >= Self.levelInterval else { return }
+        lastLevel = now
+
         let frameLength = Int(buffer.frameLength)
         var sum: Float = 0
         
@@ -1047,50 +1310,7 @@ class SystemAudioRecorder: NSObject, ObservableObject {
         let level = min(1.0, rms * 3)
         
         DispatchQueue.main.async {
-            self.audioLevel = level
-        }
-    }
-    
-    /// Update waveform data for visualization
-    private func updateWaveformFromBuffer(_ buffer: AVAudioPCMBuffer) {
-        let frameLength = Int(buffer.frameLength)
-        let samplesPerPoint = max(1, frameLength / 50)
-        var newWaveform: [Float] = []
-        
-        // Handle Int16 format
-        if buffer.format.commonFormat == .pcmFormatInt16, let int16Data = buffer.int16ChannelData?[0] {
-            for i in stride(from: 0, to: min(frameLength, 50 * samplesPerPoint), by: samplesPerPoint) {
-                var sum: Float = 0
-                let count = min(samplesPerPoint, frameLength - i)
-                for j in 0..<count {
-                    let sample = abs(Float(int16Data[i + j]) / Float(Int16.max))
-                    sum += sample
-                }
-                let avg = sum / Float(count)
-                newWaveform.append(min(1.0, avg * 4)) // Amplify for visibility
-            }
-        }
-        // Handle Float32 format
-        else if let channelData = buffer.floatChannelData?[0] {
-            for i in stride(from: 0, to: min(frameLength, 50 * samplesPerPoint), by: samplesPerPoint) {
-                var sum: Float = 0
-                let count = min(samplesPerPoint, frameLength - i)
-                for j in 0..<count {
-                    let sample = abs(channelData[i + j])
-                    sum += sample
-                }
-                let avg = sum / Float(count)
-                newWaveform.append(min(1.0, avg * 4)) // Amplify for visibility
-            }
-        } else {
-            return
-        }
-        
-        DispatchQueue.main.async {
-            // Smooth transition
-            for i in 0..<min(newWaveform.count, self.waveformData.count) {
-                self.waveformData[i] = self.waveformData[i] * 0.3 + newWaveform[i] * 0.7
-            }
+            self.meter.level.send(level)
         }
     }
     
@@ -1105,7 +1325,7 @@ class SystemAudioRecorder: NSObject, ObservableObject {
                 guard let self = self else { return }
                 if self.assetWriter?.status == .writing {
                     // Writer is active and writing - data is being persisted
-                    AppLogger.shared.log("🔄 Audio flush check: Writer active", level: .debug, category: .recording)
+                    AppLogger.shared.log("Audio flush check: Writer active", level: .debug, category: .recording)
                 }
             }
         }
@@ -1114,73 +1334,6 @@ class SystemAudioRecorder: NSObject, ObservableObject {
     private func stopFlushTimer() {
         flushTimer?.invalidate()
         flushTimer = nil
-    }
-    
-    // MARK: - Post-Processing (Normalization)
-    
-    /// Normalize audio volume using ffmpeg before sending to Whisper
-    /// This improves transcription accuracy for quiet recordings
-    func normalizeAudio(inputURL: URL) async -> URL? {
-        let ffmpegPaths = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-        guard let ffmpegPath = ffmpegPaths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
-            AppLogger.shared.log("⚠️ ffmpeg not found, skipping normalization", level: .warning, category: .recording)
-            return inputURL // Return original if ffmpeg not available
-        }
-        
-        await MainActor.run {
-            self.isNormalizing = true
-        }
-        
-        let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("normalized_\(UUID().uuidString).wav")
-        
-        AppLogger.shared.log("🎚️ Normalizing audio: \(inputURL.lastPathComponent)", level: .info, category: .recording)
-        
-        return await withCheckedContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: ffmpegPath)
-            process.arguments = [
-                "-i", inputURL.path,
-                "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",  // EBU R128 loudness normalization
-                "-ar", "16000",  // Ensure 16kHz
-                "-ac", "1",      // Ensure mono
-                "-y",            // Overwrite output
-                outputURL.path
-            ]
-            
-            let errorPipe = Pipe()
-            process.standardError = errorPipe
-            process.standardOutput = FileHandle.nullDevice
-            
-            do {
-                try process.run()
-                DispatchQueue.global().async {
-                    process.waitUntilExit()
-                    
-                    Task { @MainActor in
-                        self.isNormalizing = false
-                    }
-                    
-                    if process.terminationStatus == 0 {
-                        AppLogger.shared.log("✅ Audio normalized successfully", level: .info, category: .recording)
-                        // Delete original, return normalized
-                        try? FileManager.default.removeItem(at: inputURL)
-                        continuation.resume(returning: outputURL)
-                    } else {
-                        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                        let errorString = String(data: errorData, encoding: .utf8) ?? "Unknown error"
-                        AppLogger.shared.log("❌ ffmpeg failed: \(errorString)", level: .error, category: .recording)
-                        continuation.resume(returning: inputURL) // Return original on failure
-                    }
-                }
-            } catch {
-                Task { @MainActor in
-                    self.isNormalizing = false
-                }
-                AppLogger.shared.log("❌ Failed to start ffmpeg: \(error)", level: .error, category: .recording)
-                continuation.resume(returning: inputURL)
-            }
-        }
     }
     
     // MARK: - Timer
@@ -1372,5 +1525,55 @@ extension AVAudioPCMBuffer {
         )
         
         return buffer
+    }
+
+    /// Converts PCM buffer to a mono array of Float samples (normalized -1.0 to 1.0).
+    func toFloatArray() -> [Float] {
+        let frameCount = Int(self.frameLength)
+        guard frameCount > 0 else { return [] }
+        
+        if let floatData = self.floatChannelData {
+            let channelCount = Int(self.format.channelCount)
+            if channelCount == 1 {
+                return Array(UnsafeBufferPointer(start: floatData[0], count: frameCount))
+            } else {
+                var mono = [Float](repeating: 0, count: frameCount)
+                for ch in 0..<channelCount {
+                    let ptr = floatData[ch]
+                    for i in 0..<frameCount {
+                        mono[i] += ptr[i]
+                    }
+                }
+                let scale = 1.0 / Float(channelCount)
+                for i in 0..<frameCount {
+                    mono[i] *= scale
+                }
+                return mono
+            }
+        } else if let int16Data = self.int16ChannelData {
+            let channelCount = Int(self.format.channelCount)
+            if channelCount == 1 {
+                let ptr = int16Data[0]
+                var result = [Float](repeating: 0, count: frameCount)
+                for i in 0..<frameCount {
+                    result[i] = Float(ptr[i]) / 32768.0
+                }
+                return result
+            } else {
+                var mono = [Float](repeating: 0, count: frameCount)
+                for ch in 0..<channelCount {
+                    let ptr = int16Data[ch]
+                    for i in 0..<frameCount {
+                        mono[i] += Float(ptr[i]) / 32768.0
+                    }
+                }
+                let scale = 1.0 / Float(channelCount)
+                for i in 0..<frameCount {
+                    mono[i] *= scale
+                }
+                return mono
+            }
+        }
+        return []
     }
 }

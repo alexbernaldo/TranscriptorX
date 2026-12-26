@@ -1,5 +1,4 @@
 import Foundation
-import WebKit
 
 // MARK: - Export Generator Protocol
 
@@ -17,10 +16,10 @@ enum ExportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noContent: return "No hay contenido para exportar"
-        case .noSegments: return "No hay segmentos con timestamps para este formato"
-        case .pdfRenderingFailed: return "Error al generar el PDF"
-        case .docxPackagingFailed: return "Error al generar el archivo DOCX"
+        case .noContent: return TXL.t("export.error.empty", "No hay contenido para exportar")
+        case .noSegments: return TXL.t("export.error.noSegments", "Este documento no tiene segmentos con tiempo")
+        case .pdfRenderingFailed: return TXL.t("export.error.pdf", "No se pudo crear el PDF")
+        case .docxPackagingFailed: return TXL.t("export.error.docx", "No se pudo crear el documento de Word")
         }
     }
 }
@@ -37,31 +36,28 @@ struct CSVExportGenerator: ExportGenerator {
         guard !document.isEmpty else { throw ExportError.noContent }
 
         var csv = "\u{FEFF}" // UTF-8 BOM for Excel/Windows compatibility
+        let textColumn = TXL.t("export.column.text", "Texto")
+        let favoriteColumn = TXL.t("segment.favorite", "Favorito")
+        let yes = TXL.t("common.yes", "Sí")
 
         if document.segments.isEmpty {
             // Plain text fallback: single column
-            csv += "Text\r\n"
+            csv += textColumn + "\r\n"
             csv += csvEscape(document.plainText) + "\r\n"
         } else if !includeTimestamps {
             // Simple mode: Text + Favorite only
-            csv += "Text,Favorite\r\n"
+            csv += textColumn + "," + favoriteColumn + "\r\n"
             for segment in document.segments {
                 var fields: [String] = []
                 fields.append(csvEscape(segment.text))
-                fields.append(segment.isFavorite ? "Yes" : "")
+                fields.append(segment.isFavorite ? yes : "")
                 csv += fields.joined(separator: ",") + "\r\n"
             }
         } else {
             // Structured mode: full timestamp + speaker + favorite columns
-            var headers: [String] = []
-            headers.append("Start")
-            headers.append("End")
-            headers.append("Duration")
-            if document.hasSpeakers {
-                headers.append("Speaker")
-            }
-            headers.append("Text")
-            headers.append("Favorite")
+            var headers = [TXL.t("times.start", "Inicio"), TXL.t("times.end", "Fin"), TXL.t("details.duration", "Duración")]
+            if document.hasSpeakers { headers.append(TXL.t("segment.speaker", "Hablante")) }
+            headers += [textColumn, favoriteColumn]
 
             csv += headers.joined(separator: ",") + "\r\n"
 
@@ -76,7 +72,7 @@ struct CSVExportGenerator: ExportGenerator {
                     fields.append(csvEscape(speaker))
                 }
                 fields.append(csvEscape(segment.text))
-                fields.append(segment.isFavorite ? "Yes" : "")
+                fields.append(segment.isFavorite ? yes : "")
                 csv += fields.joined(separator: ",") + "\r\n"
             }
         }
@@ -101,9 +97,6 @@ struct CSVExportGenerator: ExportGenerator {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 struct HTMLExportGenerator: ExportGenerator {
-    /// If true, includes @page CSS rules for PDF headers/footers
-    var includePrintStyles: Bool = false
-
     func generate(from document: ExportDocument) throws -> Data {
         guard !document.isEmpty else { throw ExportError.noContent }
 
@@ -113,22 +106,15 @@ struct HTMLExportGenerator: ExportGenerator {
     }
 
     func buildHTML(from document: ExportDocument) -> String {
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateStyle = .long
-        dateFormatter.timeStyle = .short
-
-        let formattedDate = dateFormatter.string(from: document.createdAt)
-        let formattedDuration = formatDuration(document.duration)
-
         var html = """
         <!DOCTYPE html>
-        <html lang="\(document.language)">
+        <html lang="\(document.language)" dir="\(document.isRightToLeft ? "rtl" : "ltr")">
         <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>\(escapeHTML(document.title))</title>
             <style>
-                \(cssStyles(for: document))
+                \(cssStyles)
             </style>
         </head>
         <body>
@@ -136,10 +122,7 @@ struct HTMLExportGenerator: ExportGenerator {
                 <header class="doc-header">
                     <h1>\(escapeHTML(document.title))</h1>
                     <div class="meta">
-                        <span class="meta-item">📅 \(formattedDate)</span>
-                        <span class="meta-item">⏱ \(formattedDuration)</span>
-                        <span class="meta-item">🌐 \(escapeHTML(document.language.uppercased()))</span>
-                        <span class="meta-item">🤖 \(escapeHTML(document.modelName))</span>
+                        \(document.details.map { "<span class=\"meta-item\">\(escapeHTML($0))</span>" }.joined(separator: "\n                        "))
                     </div>
                 </header>
 
@@ -165,7 +148,7 @@ struct HTMLExportGenerator: ExportGenerator {
                 </main>
 
                 <footer class="doc-footer">
-                    <p>Exported from Transcriptor X</p>
+                    <p>\(TXL.t("export.footer", "Exportado desde Transcriptor X"))</p>
                 </footer>
             </div>
         </body>
@@ -177,8 +160,8 @@ struct HTMLExportGenerator: ExportGenerator {
 
     // MARK: - CSS
 
-    private func cssStyles(for document: ExportDocument) -> String {
-        var css = """
+    private var cssStyles: String {
+        """
         * { margin: 0; padding: 0; box-sizing: border-box; }
 
         body {
@@ -245,7 +228,7 @@ struct HTMLExportGenerator: ExportGenerator {
         }
 
         .segment-table th {
-            text-align: left;
+            text-align: start;
             font-size: 11px;
             font-weight: 600;
             text-transform: uppercase;
@@ -294,8 +277,9 @@ struct HTMLExportGenerator: ExportGenerator {
         }
 
         .speaker-segment {
-            padding: 6px 0 6px 16px;
-            border-left: 2px solid rgba(255,255,255,0.06);
+            padding-block: 6px;
+            padding-inline-start: 16px;
+            border-inline-start: 2px solid rgba(255,255,255,0.06);
             margin-bottom: 4px;
         }
 
@@ -303,7 +287,7 @@ struct HTMLExportGenerator: ExportGenerator {
             font-family: 'SF Mono', 'Menlo', monospace;
             font-size: 11px;
             color: #636366;
-            margin-right: 8px;
+            margin-inline-end: 8px;
         }
 
         .speaker-segment .text {
@@ -318,12 +302,12 @@ struct HTMLExportGenerator: ExportGenerator {
         .speaker-3 { color: #BF5AF2; background: rgba(191,90,242,0.12); }
         .speaker-4 { color: #FF375F; background: rgba(255,55,95,0.12); }
         .speaker-5 { color: #64D2FF; background: rgba(100,210,255,0.12); }
-        .speaker-border-0 { border-left-color: #5AC8FA; }
-        .speaker-border-1 { border-left-color: #FF9F0A; }
-        .speaker-border-2 { border-left-color: #30D158; }
-        .speaker-border-3 { border-left-color: #BF5AF2; }
-        .speaker-border-4 { border-left-color: #FF375F; }
-        .speaker-border-5 { border-left-color: #64D2FF; }
+        .speaker-border-0 { border-inline-start-color: #5AC8FA; }
+        .speaker-border-1 { border-inline-start-color: #FF9F0A; }
+        .speaker-border-2 { border-inline-start-color: #30D158; }
+        .speaker-border-3 { border-inline-start-color: #BF5AF2; }
+        .speaker-border-4 { border-inline-start-color: #FF375F; }
+        .speaker-border-5 { border-inline-start-color: #64D2FF; }
 
         .doc-footer {
             text-align: center;
@@ -332,44 +316,20 @@ struct HTMLExportGenerator: ExportGenerator {
             font-size: 12px;
             color: #48484a;
         }
-        """
 
-        if includePrintStyles {
-            css += """
-
-            @page {
-                size: A4;
-                margin: 2cm 2.5cm;
-                @top-center {
-                    content: "\(escapeHTML(document.title))";
-                    font-size: 9px;
-                    color: #999;
-                }
-                @bottom-center {
-                    content: counter(page) " / " counter(pages);
-                    font-size: 9px;
-                    color: #999;
-                }
-            }
-
-            @media print {
-                body { background: white; color: #1c1c1e; }
-                .doc-header { border-bottom-color: #e5e5ea; }
-                .doc-header h1 { color: #1c1c1e; }
-                .meta-item { background: #f2f2f7; color: #3a3a3c; }
-                .segment-table td { border-bottom-color: #e5e5ea; }
-                .segment-table th { border-bottom-color: #c7c7cc; color: #3a3a3c; }
-                .text-cell { color: #1c1c1e; }
-                .plain-text { color: #1c1c1e; }
-                .time-cell { color: #636366; }
-                .speaker-segment .text { color: #1c1c1e; }
-                .doc-footer { border-top-color: #e5e5ea; color: #aeaeb2; }
-                .segment-table tr:hover { background: transparent; }
-            }
-            """
+        @media print {
+            body { background: white; color: #1c1c1e; }
+            .doc-header { border-bottom-color: #e5e5ea; }
+            .doc-header h1 { color: #1c1c1e; }
+            .meta-item { background: #f2f2f7; color: #3a3a3c; }
+            .segment-table td { border-bottom-color: #e5e5ea; }
+            .segment-table th { border-bottom-color: #c7c7cc; color: #3a3a3c; }
+            .text-cell, .plain-text, .speaker-segment .text { color: #1c1c1e; }
+            .time-cell { color: #636366; }
+            .doc-footer { border-top-color: #e5e5ea; color: #aeaeb2; }
+            .segment-table tr:hover { background: transparent; }
         }
-
-        return css
+        """
     }
 
     // MARK: - Content Builders
@@ -379,8 +339,8 @@ struct HTMLExportGenerator: ExportGenerator {
                     <table class="segment-table">
                         <thead>
                             <tr>
-                                <th>Time</th>
-                                <th>Text</th>
+                                <th>\(TXL.t("export.column.time", "Tiempo"))</th>
+                                <th>\(TXL.t("export.column.text", "Texto"))</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -455,95 +415,14 @@ struct HTMLExportGenerator: ExportGenerator {
         let paragraphs = text.components(separatedBy: "\n\n")
         return paragraphs.map { "<p>\(escapeHTML($0))</p>" }.joined(separator: "\n")
     }
-
-    private func formatDuration(_ seconds: TimeInterval) -> String {
-        let h = Int(seconds) / 3600
-        let m = (Int(seconds) % 3600) / 60
-        let s = Int(seconds) % 60
-        if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%d:%02d", m, s)
-    }
-}
-
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// MARK: - PDF Generator
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-class PDFExportGenerator {
-    /// Generate PDF data asynchronously using WKWebView rendering
-    @MainActor
-    func generate(from document: ExportDocument) async throws -> Data {
-        guard !document.isEmpty else { throw ExportError.noContent }
-
-        // Generate HTML with print-optimized styles
-        var htmlGenerator = HTMLExportGenerator()
-        htmlGenerator.includePrintStyles = true
-        let html = htmlGenerator.buildHTML(from: document)
-
-        // Create an off-screen WKWebView
-        let config = WKWebViewConfiguration()
-        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 595, height: 842), configuration: config)
-
-        // Load HTML and wait for it to finish
-        return try await withCheckedThrowingContinuation { continuation in
-            let delegate = PDFNavigationDelegate { result in
-                switch result {
-                case .success(let data):
-                    continuation.resume(returning: data)
-                case .failure(let error):
-                    continuation.resume(throwing: error)
-                }
-            }
-            // Retain delegate
-            objc_setAssociatedObject(webView, "pdfDelegate", delegate, .OBJC_ASSOCIATION_RETAIN)
-            webView.navigationDelegate = delegate
-            webView.loadHTMLString(html, baseURL: nil)
-        }
-    }
-}
-
-/// Navigation delegate that triggers PDF creation once the page finishes loading
-private class PDFNavigationDelegate: NSObject, WKNavigationDelegate {
-    let completion: (Result<Data, Error>) -> Void
-
-    init(completion: @escaping (Result<Data, Error>) -> Void) {
-        self.completion = completion
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        // Small delay to ensure CSS is fully applied
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            let pdfConfig = WKPDFConfiguration()
-            pdfConfig.rect = NSRect(x: 0, y: 0, width: 595.28, height: 841.89) // A4
-
-            webView.createPDF(configuration: pdfConfig) { [weak self] result in
-                switch result {
-                case .success(let data):
-                    self?.completion(.success(data))
-                case .failure(let error):
-                    self?.completion(.failure(error))
-                }
-            }
-        }
-    }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        completion(.failure(ExportError.pdfRenderingFailed))
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        completion(.failure(ExportError.pdfRenderingFailed))
-    }
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // MARK: - DOCX Generator
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-struct DOCXExportGenerator: ExportGenerator {
-    func generate(from document: ExportDocument) throws -> Data {
+struct DOCXExportGenerator {
+    func generate(from document: ExportDocument) async throws -> Data {
         guard !document.isEmpty else { throw ExportError.noContent }
 
         // Create temporary directory for DOCX structure
@@ -593,8 +472,9 @@ struct DOCXExportGenerator: ExportGenerator {
 
             // Create ZIP
             let zipURL = tempDir.appendingPathComponent("export.docx")
-            let success = createZip(from: tempDir, to: zipURL, excluding: ["export.docx"])
-            guard success else { throw ExportError.docxPackagingFailed }
+            let zip = try await ProcessRunner.run(
+                URL(fileURLWithPath: "/usr/bin/zip"), ["-r", "-q", zipURL.path, "[Content_Types].xml", "_rels", "word"], in: tempDir)
+            guard zip.status == 0 else { throw ExportError.docxPackagingFailed }
 
             return try Data(contentsOf: zipURL)
         } catch let error as ExportError {
@@ -686,23 +566,19 @@ struct DOCXExportGenerator: ExportGenerator {
     }
 
     private func documentXML(from document: ExportDocument) -> String {
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateStyle = .long
-        dateFormatter.timeStyle = .short
-        let formattedDate = dateFormatter.string(from: document.createdAt)
-
         var body = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
             <w:body>
         """
 
+        let direction = document.isRightToLeft ? "<w:bidi/>" : ""
+
         // Title
-        body += paragraph(text: escapeXML(document.title), style: "Title")
+        body += paragraph(text: escapeXML(document.title), style: "Title", direction: direction)
 
         // Metadata
-        body += paragraph(text: "📅 \(formattedDate)", style: "Metadata")
-        body += paragraph(text: "🌐 \(document.language.uppercased()) · 🤖 \(escapeXML(document.modelName))", style: "Metadata")
+        body += paragraph(text: escapeXML(document.details.joined(separator: " · ")), style: "Metadata", direction: direction)
 
         // Separator (empty paragraph)
         body += "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"E5E5EA\"/></w:pBdr></w:pPr></w:p>"
@@ -713,7 +589,7 @@ struct DOCXExportGenerator: ExportGenerator {
             for para in paragraphs {
                 let trimmed = para.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    body += paragraph(text: escapeXML(trimmed), style: "BodyText")
+                    body += paragraph(text: escapeXML(trimmed), style: "BodyText", direction: direction)
                 }
             }
         } else if document.hasSpeakers {
@@ -722,12 +598,13 @@ struct DOCXExportGenerator: ExportGenerator {
             for segment in document.segments {
                 if segment.speaker != currentSpeaker {
                     currentSpeaker = segment.speaker
-                    body += paragraph(text: document.speakerLabel(currentSpeaker ?? 0), style: "SpeakerLabel")
+                    body += paragraph(text: document.speakerLabel(currentSpeaker ?? 0), style: "SpeakerLabel", direction: direction)
                 }
                 // Timestamp + text in a single paragraph with mixed runs
                 body += timestampTextParagraph(
                     timestamp: segment.formattedStartTime,
-                    text: escapeXML(segment.text)
+                    text: escapeXML(segment.text),
+                    direction: direction
                 )
             }
         } else {
@@ -735,7 +612,8 @@ struct DOCXExportGenerator: ExportGenerator {
             for segment in document.segments {
                 body += timestampTextParagraph(
                     timestamp: segment.formattedStartTime,
-                    text: escapeXML(segment.text)
+                    text: escapeXML(segment.text),
+                    direction: direction
                 )
             }
         }
@@ -749,19 +627,20 @@ struct DOCXExportGenerator: ExportGenerator {
 
     // MARK: - XML Helpers
 
-    private func paragraph(text: String, style: String) -> String {
+    /// `direction` is `<w:bidi/>` in a text that is read from right to left, and nothing in the others.
+    private func paragraph(text: String, style: String, direction: String) -> String {
         """
         <w:p>
-            <w:pPr><w:pStyle w:val="\(style)"/></w:pPr>
-            <w:r><w:t xml:space="preserve">\(text)</w:t></w:r>
+            <w:pPr><w:pStyle w:val="\(style)"/>\(direction)</w:pPr>
+            <w:r>\(direction.isEmpty ? "" : "<w:rPr><w:rtl/></w:rPr>")<w:t xml:space="preserve">\(text)</w:t></w:r>
         </w:p>
         """
     }
 
-    private func timestampTextParagraph(timestamp: String, text: String) -> String {
+    private func timestampTextParagraph(timestamp: String, text: String, direction: String) -> String {
         """
         <w:p>
-            <w:pPr><w:pStyle w:val="BodyText"/></w:pPr>
+            <w:pPr><w:pStyle w:val="BodyText"/>\(direction)</w:pPr>
             <w:r>
                 <w:rPr>
                     <w:sz w:val="18"/><w:szCs w:val="18"/>
@@ -770,7 +649,7 @@ struct DOCXExportGenerator: ExportGenerator {
                 </w:rPr>
                 <w:t xml:space="preserve">[\(timestamp)] </w:t>
             </w:r>
-            <w:r><w:t xml:space="preserve">\(text)</w:t></w:r>
+            <w:r>\(direction.isEmpty ? "" : "<w:rPr><w:rtl/></w:rPr>")<w:t xml:space="preserve">\(text)</w:t></w:r>
         </w:p>
         """
     }
@@ -782,33 +661,6 @@ struct DOCXExportGenerator: ExportGenerator {
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "'", with: "&apos;")
-    }
-
-    // MARK: - ZIP Packaging
-
-    private func createZip(from directory: URL, to zipURL: URL, excluding: [String]) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = [
-            "-c", "-k", "--sequesterRsrc", "--keepParent",
-            directory.path,
-            zipURL.path
-        ]
-
-        // We need a more targeted approach: zip only the DOCX parts
-        let zipProcess = Process()
-        zipProcess.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        zipProcess.currentDirectoryURL = directory
-        zipProcess.arguments = ["-r", "-q", zipURL.path,
-                                "[Content_Types].xml", "_rels", "word"]
-
-        do {
-            try zipProcess.run()
-            zipProcess.waitUntilExit()
-            return zipProcess.terminationStatus == 0
-        } catch {
-            return false
-        }
     }
 }
 
@@ -832,7 +684,7 @@ struct JSONExportGenerator: ExportGenerator {
             let createdAt: Date
             let duration: Double
             let language: String
-            let model: String
+            let model: String?
             let plainText: String
             let segments: [JSONSegment]
         }
@@ -842,7 +694,7 @@ struct JSONExportGenerator: ExportGenerator {
             createdAt: document.createdAt,
             duration: document.duration,
             language: document.language,
-            model: document.modelName,
+            model: document.modelId,
             plainText: document.plainText,
             segments: document.segments.map {
                 JSONSegment(start: $0.startTime, end: $0.endTime, text: $0.text,

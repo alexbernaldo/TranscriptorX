@@ -132,10 +132,8 @@ final class FloatingRecordingPanelController: NSObject, NSWindowDelegate {
 
 struct FloatingRecordingPanelView: View {
     @EnvironmentObject var controller: RecordingController
-    @ObservedObject private var recorder = SystemAudioRecorder.shared
     @ObservedObject private var jobs = JobManager.shared
     @ObservedObject private var live = LiveTranscription.shared
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var hovering = false
 
     var body: some View {
@@ -151,12 +149,12 @@ struct FloatingRecordingPanelView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if live.text.isEmpty {
                         Text(TXL.t("recordingPanel.noLiveText", "El texto aparecerá cuando termine la grabación."))
-                            .font(.system(size: 13))
+                            .font(TX.Typography.ui)
                             .foregroundStyle(TX.Colors.textSecondary)
                             .lineLimit(2)
                     } else {
                         Text(LiveTranscription.lastSentence(of: live.text))
-                            .font(.system(size: 13))
+                            .font(TX.Typography.ui)
                             .foregroundStyle(TX.Colors.textPrimary)
                             .lineLimit(2)
                     }
@@ -170,12 +168,9 @@ struct FloatingRecordingPanelView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(background)
-        .overlay(
-            RoundedRectangle(cornerRadius: TX.Radius.panel, style: .continuous)
-                .strokeBorder(isError ? TX.Colors.error : Color.white.opacity(0.06), lineWidth: isError ? 2 : 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: TX.Radius.panel, style: .continuous))
+        .txFloatingSurface(in: shape)
+        .overlay { if isError { shape.strokeBorder(TX.Colors.error, lineWidth: 2) } }
+        .clipShape(shape)
         .environment(\.colorScheme, .dark)
         .onHover { h in
             hovering = h
@@ -187,16 +182,7 @@ struct FloatingRecordingPanelView: View {
 
     private var isError: Bool { if case .failed = controller.phase { return true }; return false }
 
-    @ViewBuilder private var background: some View {
-        if reduceTransparency {
-            Color(nsColor: TX.Palette.surface)
-        } else {
-            ZStack {
-                VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
-                Color(nsColor: TX.Palette.window).opacity(0.88)
-            }
-        }
-    }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: TX.Radius.panel, style: .continuous) }
 
     @ViewBuilder private var indicator: some View {
         switch controller.phase {
@@ -214,18 +200,20 @@ struct FloatingRecordingPanelView: View {
     @ViewBuilder private var content: some View {
         switch controller.phase {
         case .recording:
-            Text(TXFormat.clock(recorder.recordingDuration))
-                .font(.system(size: 15, weight: .medium, design: .monospaced).monospacedDigit())
-                .foregroundStyle(TX.Colors.textPrimary)
-                .accessibilityLabel(TXL.f("recordingPanel.a11y.elapsed", "Grabando, %@", TXFormat.spokenDuration(recorder.recordingDuration)))
-            LevelFragments(level: recorder.audioLevel, color: TX.Colors.purpleX, height: 16)
+            RecordingTime { time in
+                Text(TXFormat.clock(time))
+                    .accessibilityLabel(TXL.f("recordingPanel.a11y.elapsed", "Grabando, %@", TXFormat.spokenDuration(time)))
+            }
+            .font(TX.Typography.clock)
+            .foregroundStyle(TX.Colors.textPrimary)
+            RecordingLevel(height: 16)
         case .processing, .starting:
             Text(TXL.t("recordingPanel.processing", "Procesando…"))
-                .font(.system(size: 13, weight: .medium))
+                .font(TX.Typography.uiMedium)
                 .foregroundStyle(TX.Colors.textPrimary)
         case .failed:
             Text(TXL.t("recordingPanel.interrupted", "La grabación se ha interrumpido"))
-                .font(.system(size: 13, weight: .medium))
+                .font(TX.Typography.uiMedium)
                 .foregroundStyle(TX.Colors.textPrimary)
                 .lineLimit(1)
         case .idle:
@@ -321,7 +309,8 @@ final class LiveCaptionCenter: ObservableObject {
 
     private func show(_ sentence: String) {
         ensurePanel()
-        withAnimation(.easeOut(duration: 0.12)) { text = sentence }
+        // Without a fade: the sentence grows several times a second, and each fade draws the text in every frame.
+        text = sentence
         if !visible {
             panel?.orderFrontRegardless()
             withAnimation(.easeOut(duration: 0.2)) { visible = true }
@@ -384,7 +373,7 @@ struct CaptionText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 22, weight: .semibold))
+            .font(TX.Typography.caption)
             .lineSpacing(6)
             .foregroundStyle(Color(nsColor: TX.Palette.paper))
             .multilineTextAlignment(.center)

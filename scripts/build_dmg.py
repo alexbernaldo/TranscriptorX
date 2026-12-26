@@ -184,11 +184,6 @@ def main() -> None:
         stage = workdir / "stage"
         stage.mkdir()
         shutil.copytree(app, stage / app.name, symlinks=True)
-        # Finder muestra «Transcriptor X» sin «.app», como en las apps instaladas.
-        hidden = subprocess.run(["SetFile", "-a", "E", str(stage / app.name)],
-                                capture_output=True, text=True)
-        if hidden.returncode != 0:
-            print("AVISO: no se pudo ocultar la extensión .app:", hidden.stderr.strip(), file=sys.stderr)
         (stage / "Applications").symlink_to("/Applications")
         build_background(stage)
 
@@ -287,6 +282,8 @@ def verify_contents(image: Path) -> None:
         missing = [item for item in required if not (mount / item).exists()]
         if missing:
             raise SystemExit(f"Falta en el DMG: {', '.join(missing)}")
+        # Una marca del Finder en la app (como la de ocultar «.app») rompe la firma.
+        run(["codesign", "--verify", "--deep", "--strict", str(mount / apps[0])])
         print(f"Contenido verificado: {apps[0]}, Applications, .DS_Store y .background")
     finally:
         detach(mount, "")

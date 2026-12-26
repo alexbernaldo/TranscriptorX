@@ -34,6 +34,11 @@ enum TXL {
         return fallback
     }
 
+    /// The text in every language of the app, to recognise it in a document that was saved in another one.
+    static func inEveryLanguage(_ key: String, _ fallback: String) -> Set<String> {
+        Set(["es", "en"].compactMap { bundle(for: $0)?.localizedString(forKey: key, value: nil, table: nil) } + [fallback])
+    }
+
     /// Localised format string filled with `args` (`%@`, `%d`, `%lld`).
     static func f(_ key: String, _ fallback: String, _ args: CVarArg...) -> String {
         String(format: t(key, fallback), locale: locale, arguments: args)
@@ -47,6 +52,11 @@ enum TXL {
 }
 
 // MARK: - Shared formatters (tabular, localised)
+
+extension Date {
+    /// «2026-12-26», in the time zone of the Mac.
+    var isoDay: String { formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) }
+}
 
 enum TXFormat {
     /// `mm:ss` under one hour, `h:mm:ss` otherwise (spec 7.3).
@@ -105,36 +115,49 @@ enum TXFormat {
         return f.string(from: max(0, seconds)) ?? ""
     }
 
+    private static let dateFormatters = NSCache<NSString, DateFormatter>()
+
+    /// The lists ask for many dates, and a formatter is slow to make.
+    private static func text(_ date: Date, _ template: String) -> String {
+        let key = "\(TXL.languageCode) \(template)" as NSString
+        if let saved = dateFormatters.object(forKey: key) { return saved.string(from: date) }
+        let formatter = DateFormatter()
+        formatter.locale = TXL.locale
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        dateFormatters.setObject(formatter, forKey: key)
+        return formatter.string(from: date)
+    }
+
+    /// The time today and yesterday, the day of the week for seven days, and then the date.
+    static func shortMoment(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ...1: return text(date, "HH:mm")
+        case ...7: return text(date, "EEEE")
+        default: return shortDate(date)
+        }
+    }
+
     /// «12 oct».
     static func shortDate(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = TXL.locale
-        f.setLocalizedDateFormatFromTemplate("d MMM")
-        return f.string(from: date).replacingOccurrences(of: ".", with: "")
+        text(date, "d MMM").replacingOccurrences(of: ".", with: "")
     }
 
     /// «12 oct 2026, 10:42».
     static func longDateTime(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = TXL.locale
-        f.setLocalizedDateFormatFromTemplate("d MMM y HH:mm")
-        return f.string(from: date).replacingOccurrences(of: ".", with: "")
+        text(date, "d MMM y HH:mm").replacingOccurrences(of: ".", with: "")
     }
 
     /// «12 de octubre» for VoiceOver.
     static func spokenDate(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = TXL.locale
-        f.setLocalizedDateFormatFromTemplate("d MMMM")
-        return f.string(from: date)
+        text(date, "d MMMM")
     }
 
     static func monthYear(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = TXL.locale
-        f.setLocalizedDateFormatFromTemplate("MMMM y")
-        return f.string(from: date).capitalized(with: TXL.locale)
+        capitalizingFirst(text(date, "MMMM y"))
     }
+
+    private static func capitalizingFirst(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
 
     /// «320 MB».
     static func bytes(_ value: Int64) -> String {
@@ -162,7 +185,6 @@ enum TXFormat {
 
     static func languageName(_ code: String) -> String {
         if code == "auto" { return TXL.t("language.auto", "Detectar automáticamente") }
-        let name = TXL.locale.localizedString(forLanguageCode: code) ?? code
-        return name.prefix(1).uppercased() + name.dropFirst()
+        return capitalizingFirst(SpokenLanguages.name(code, in: TXL.locale))
     }
 }

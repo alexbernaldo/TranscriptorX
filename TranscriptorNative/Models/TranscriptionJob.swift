@@ -34,18 +34,6 @@ enum JobStatus: String, CaseIterable, Codable {
         }
     }
 
-    var displayName: String {
-        switch self {
-        case .queued: return "En espera"
-        case .waitingModel: return "Esperando modelo"
-        case .processing: return "Procesando"
-        case .completed: return "Completado"
-        case .failed: return "Error"
-        case .cancelled: return "Cancelado"
-        case .recoverable: return "Recuperable"
-        }
-    }
-
     var isFinished: Bool {
         self == .completed || self == .failed || self == .cancelled
     }
@@ -66,6 +54,11 @@ enum JobSource: Equatable {
     case cli
     case recovered
 
+    var isRecording: Bool {
+        if case .recording = self { return true }
+        return false
+    }
+
     var systemImage: String {
         switch self {
         case .file, .cli: return "doc"
@@ -81,7 +74,7 @@ enum JobSource: Equatable {
 enum URLJobMethod: String, Equatable {
     /// Download the audio with yt-dlp and transcribe it on this Mac.
     case audio
-    /// Use the video's own subtitles (youtube-transcript-api / Innertube); no audio, no timestamps.
+    /// Use the subtitles that the video has; no audio.
     case subtitles
 }
 
@@ -91,10 +84,13 @@ enum JobPhase: Equatable {
     case queued
     case waitingModel
     case downloading(received: Int64?, total: Int64?, fraction: Double?)
-    case retryingDownload
     case fetchingSubtitles
+    /// First use of «Detectar»: the model that tells the language is downloaded once.
+    case downloadingLanguageModel(fraction: Double)
     case loadingModel
     case preprocessing(detail: String?)
+    /// First use of voice isolation: its model is downloaded once.
+    case downloadingVoiceModel(fraction: Double)
     case transcribing
     /// First use of «Identificar hablantes»: the speaker models are downloaded once.
     case downloadingSpeakerModels(fraction: Double?)
@@ -149,7 +145,13 @@ struct TranscriptionJob: Identifiable, Equatable {
     var progress: Int  // 0-100
     /// Whether `progress` comes from the engine (never simulate a percentage).
     var hasMeasuredProgress: Bool
-    var statusMessage: String
+    /// First measure of the transcription, to estimate what is left.
+    private var firstMeasure: Measure?
+
+    private struct Measure: Equatable {
+        let date: Date
+        let progress: Int
+    }
     var streamingText: String
     var streamSegments: [StreamSegment]
 
@@ -186,6 +188,10 @@ struct TranscriptionJob: Identifiable, Equatable {
     var modelNotice: ModelNotice?
     /// Idioma deducido durante el trabajo (probe o texto de Rápido).
     var detectedLanguage: String?
+    /// What is saved of it in case the app closes. A failed job keeps it.
+    var recoverySession: UUID?
+    /// Title of the page of a link.
+    var linkTitle: String?
 
     // MARK: - Initialization
 
@@ -208,7 +214,6 @@ struct TranscriptionJob: Identifiable, Equatable {
         self.phase = .queued
         self.progress = 0
         self.hasMeasuredProgress = false
-        self.statusMessage = "En cola"
         self.streamingText = ""
         self.streamSegments = []
         self.createdAt = Date()
@@ -265,24 +270,37 @@ struct TranscriptionJob: Identifiable, Equatable {
 
     /// Display title: file name without extension, or the link while it is downloading.
     var displayTitle: String {
+        if let linkTitle { return linkTitle }
         if isLink, !fileURL.isFileURL, case .url(let link) = source { return link }
         let base = (fileName as NSString).deletingPathExtension
         return base.isEmpty ? fileName : base
     }
 
+    /// Time left at the speed of this transcription, once there is enough to measure it.
+    func timeLeft(now: Date = Date()) -> TimeInterval? {
+        guard phase == .transcribing, hasMeasuredProgress, let firstMeasure else { return nil }
+        let done = progress - firstMeasure.progress, elapsed = now.timeIntervalSince(firstMeasure.date)
+        guard done >= 3, elapsed >= 5 else { return nil }
+        return elapsed / Double(done) * Double(100 - progress)
+    }
+
     // MARK: - Mutations
+
+    mutating func measure(_ newProgress: Int, at date: Date = Date()) {
+        updateProgress(newProgress)
+        if !hasMeasuredProgress { firstMeasure = Measure(date: date, progress: progress) }
+        hasMeasuredProgress = true
+    }
 
     mutating func markProcessing() {
         status = .processing
         startedAt = Date()
-        statusMessage = "Iniciando..."
         progress = 0
         hasMeasuredProgress = false
     }
 
-    mutating func updateProgress(_ newProgress: Int, message: String) {
+    mutating func updateProgress(_ newProgress: Int) {
         progress = min(100, max(0, newProgress))
-        statusMessage = message
     }
 
     mutating func appendStreamingText(_ text: String) {
@@ -294,7 +312,6 @@ struct TranscriptionJob: Identifiable, Equatable {
         phase = .finishing
         completedAt = Date()
         progress = 100
-        statusMessage = "Completado"
         self.result = result
     }
 
@@ -303,13 +320,11 @@ struct TranscriptionJob: Identifiable, Equatable {
         completedAt = Date()
         errorMessage = error
         self.error = info ?? JobError(kind: .other, message: error, technicalDetails: nil)
-        statusMessage = "Error"
     }
 
     mutating func markCancelled() {
         status = .cancelled
         completedAt = Date()
-        statusMessage = "Cancelado"
     }
 
     mutating func prepareForRetry() {
@@ -319,7 +334,6 @@ struct TranscriptionJob: Identifiable, Equatable {
         phase = .queued
         progress = 0
         hasMeasuredProgress = false
-        statusMessage = "En cola"
         streamingText = ""
         streamSegments = []
         startedAt = nil
@@ -339,7 +353,6 @@ struct TranscriptionJob: Identifiable, Equatable {
             && lhs.phase == rhs.phase
             && lhs.progress == rhs.progress
             && lhs.hasMeasuredProgress == rhs.hasMeasuredProgress
-            && lhs.statusMessage == rhs.statusMessage
             && lhs.streamSegments.count == rhs.streamSegments.count
             && lhs.fileName == rhs.fileName
             && lhs.fileURL == rhs.fileURL
@@ -353,39 +366,5 @@ struct TranscriptionJob: Identifiable, Equatable {
             && lhs.subtitlesFallback == rhs.subtitlesFallback
             && lhs.settings.selectedModelId == rhs.settings.selectedModelId
             && lhs.presetName == rhs.presetName
-    }
-}
-
-// MARK: - Job Queue Statistics
-
-struct JobQueueStats {
-    let total: Int
-    let queued: Int
-    let processing: Int
-    let completed: Int
-    let failed: Int
-
-    init(jobs: [TranscriptionJob]) {
-        self.total = jobs.count
-        self.queued = jobs.filter { $0.status == .queued || $0.status == .waitingModel }.count
-        self.processing = jobs.filter { $0.status == .processing }.count
-        self.completed = jobs.filter { $0.status == .completed }.count
-        self.failed = jobs.filter { $0.status == .failed }.count
-    }
-
-    var hasActiveJobs: Bool {
-        queued > 0 || processing > 0
-    }
-
-    var summary: String {
-        if processing > 0 {
-            return "Procesando \(processing), \(queued) en cola"
-        } else if queued > 0 {
-            return "\(queued) en cola"
-        } else if completed > 0 {
-            return "\(completed) completados"
-        } else {
-            return "Sin trabajos"
-        }
     }
 }

@@ -10,6 +10,7 @@ enum WorkspaceRoute: Hashable {
     case live
     case document(UUID)
     case trash
+    case ask
 }
 
 enum SidebarID: Hashable {
@@ -79,14 +80,22 @@ struct ImportChip: Identifiable, Equatable {
     var duration: TimeInterval?
     var size: Int64
     var state: State
+    /// What it is about and the names in it.
+    var context = ""
 
     var name: String { url.lastPathComponent }
     var isTranscribable: Bool { state == .ready || state == .reading }
+    var writtenContext: String? { context.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty }
     var typeSymbol: String {
         if state == .project { return "doc.richtext" }
         if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) { return "film" }
         return "waveform"
     }
+}
+
+extension String {
+    /// Nil when it says nothing.
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
 
 // MARK: - Sheets
@@ -161,11 +170,12 @@ final class WorkspaceState: ObservableObject {
     @Published private(set) var recentlyCompleted: Set<UUID> = []
     /// Increments to move focus to the history search (⇧⌘F).
     @Published var focusHistorySearchToken = 0
-    /// Opening animation still covering the work area (spec 9).
-    @Published var openingAnimationActive = false
 
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private static let keyRest: TimeInterval = 0.2
+    private var lastKeySelection = Date.distantPast
+    private var openTask: Task<Void, Never>?
 
     var inspectorVisible: Bool {
         guard case .document = route else { return false }
@@ -207,8 +217,22 @@ final class WorkspaceState: ObservableObject {
         route = .trash
     }
 
+    /// With an arrow held down, only the last one opens: opening a long document takes longer than a repeat of the key.
+    func selectWithKeys(_ newSelection: Set<SidebarID>) {
+        let isRepeating = Date().timeIntervalSince(lastKeySelection) < Self.keyRest
+        lastKeySelection = Date()
+        guard isRepeating else { return select(newSelection) }
+        openTask?.cancel()
+        selection = newSelection
+        openTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.keyRest))
+            if !Task.isCancelled, let self, self.selection == newSelection { self.select(newSelection) }
+        }
+    }
+
     /// Applies a sidebar selection change (single or multiple).
     func select(_ newSelection: Set<SidebarID>) {
+        openTask?.cancel()
         selection = newSelection
         guard newSelection.count == 1, let only = newSelection.first else { return }
         switch only {
@@ -262,11 +286,11 @@ final class WorkspaceState: ObservableObject {
 
     func post(_ banner: BannerItem) {
         banners.removeAll { $0.key == banner.key }
-        // Errors and recovery go first.
-        if banner.kind == .error || banner.kind == .recovery {
-            banners.insert(banner, at: 0)
-        } else {
-            banners.append(banner)
+        // Errors go first, then what can be recovered.
+        switch banner.kind {
+        case .error: banners.insert(banner, at: 0)
+        case .recovery: banners.insert(banner, at: banners.prefix { $0.kind == .error }.count)
+        default: banners.append(banner)
         }
         if banner.kind == .error { AccessibilityAnnouncer.announce(banner.title, highPriority: true) }
         else { AccessibilityAnnouncer.announce(banner.title) }
@@ -355,6 +379,16 @@ final class WorkspaceState: ObservableObject {
         if route != .home, !importChips.isEmpty { goHome() }
     }
 
+    /// Sends the files to the queue at once, in their order, and opens the first one.
+    func transcribeImports(atFront: Bool, enqueue: (ImportChip) -> UUID) {
+        let chips = importChips.filter(\.isTranscribable)
+        guard !chips.isEmpty else { return }
+        // Each one goes in front of the previous one: the first is the last to enter.
+        let ids = (atFront ? chips.reversed() : chips).map(enqueue)
+        importChips.removeAll { chips.contains($0) }
+        if let first = atFront ? ids.last : ids.first { open(job: first) }
+    }
+
     private func inspectChip(_ id: UUID, url: URL) {
         Task {
             let result = await MediaProbe.probe(url)
@@ -369,18 +403,41 @@ final class WorkspaceState: ObservableObject {
         }
     }
 
-    func openProject(_ url: URL) {
+    /// Adds a project to the history, with its audio. When the document is already there, the user decides.
+    func openProject(_ url: URL, whenItExists decide: @escaping (Transcription) -> ProjectAlerts.Choice = ProjectAlerts.askAboutExisting) {
         Task {
             do {
-                let (transcription, _) = try await Task.detached { try ProjectPackage.open(from: url) }.value
-                TranscriptionStorage.shared.saveTranscription(transcription)
-                LibraryStore.shared.didSave(transcription)
-                open(document: transcription.id)
+                let project = try await ProjectPackage.open(from: url)
+                defer { project.discard() }
+                guard let document = addProject(project, whenItExists: decide) else { return }
+                open(document: document.id)
                 showToast(ToastItem(icon: .success, text: TXL.t("toast.projectOpened", "Proyecto abierto y añadido al historial")))
             } catch {
                 ProjectAlerts.showDamaged(url: url, error: error)
             }
         }
+    }
+
+    /// nil when the user cancels.
+    func addProject(_ project: ProjectPackage.Opened, whenItExists decide: (Transcription) -> ProjectAlerts.Choice) -> Transcription? {
+        let storage = TranscriptionStorage.shared
+        var document = project.transcription
+        DocumentSaver.shared.flush()
+        if let existing = storage.find(id: document.id) {
+            switch decide(existing) {
+            case .replace: document.recordingURL = existing.recordingURL
+            case .keepBoth:
+                document = document.copy(titled: TXL.f("project.copyTitle", "%@ (copia)", document.title))
+            case .cancel: return nil
+            }
+        }
+        if let media = project.media {
+            storage.deleteAudioFile(for: document.id)
+            document.sourceURL = storage.persistAudioFile(from: media, for: document.id)
+        }
+        storage.saveTranscription(document)
+        LibraryStore.shared.didSave(document)
+        return document
     }
 
     // MARK: Legacy notifications (menu bar, deep links, App menu)
@@ -421,24 +478,12 @@ enum MediaProbe {
             if seconds.isFinite && seconds > 0 { return .readable(seconds) }
         }
         // AVFoundation does not read everything FFmpeg reads: ask ffprobe when available.
-        let candidates = ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"]
-        guard let ffprobe = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
-            return .readable(nil)
-        }
-        return await Task.detached {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: ffprobe)
-            p.arguments = ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", url.path]
-            let out = Pipe(), err = Pipe()
-            p.standardOutput = out
-            p.standardError = err
-            do { try p.run() } catch { return .readable(nil) }
-            p.waitUntilExit()
-            let stdout = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            if p.terminationStatus != 0 { return .unreadable(stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            return .readable(Double(stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
-        }.value
+        guard let ffprobe = ProcessRunner.find("ffprobe"),
+              let output = try? await ProcessRunner.run(
+                  ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", url.path])
+        else { return .readable(nil) }
+        guard output.status == 0 else { return .unreadable(output.standardError.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return .readable(Double(output.text.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 }
 

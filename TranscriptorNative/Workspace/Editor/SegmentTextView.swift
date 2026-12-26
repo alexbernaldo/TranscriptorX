@@ -1,24 +1,34 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// Text of one segment. Reading mode: selectable, click → word, double click → edit.
 /// Editing mode: editable with the editor shortcuts (spec 7.6, 7.8). Active word and search
 /// matches are drawn as layers behind the glyphs so the word highlight can move (spec 7.5).
 struct SegmentTextView: NSViewRepresentable {
     struct Highlights: Equatable {
-        var activeWord: Int?
         var matches: [NSRange] = []
         var currentMatch: NSRange?
+        /// Words the engine was not sure about: dotted underline.
+        var doubtful: [NSRange] = []
+        /// Segments chosen with the keyboard, in a paragraph.
+        var selected: [NSRange] = []
     }
 
     let text: String
     let style: TX.TextStyle
     let isEditing: Bool
     var highlights = Highlights()
+    /// The text follows it by itself: passing each word through SwiftUI would lay out the whole document.
+    var activeWord = ActiveWord.none
     var reduceMotion = false
     var accessibilityLabel: String = ""
     /// Called on a single click with the word index under the pointer (nil between words).
     var onClick: (Int?) -> Void = { _ in }
+    /// Instead of `onClick`, where one text has several segments.
+    var onClickCharacter: ((Int) -> Void)?
+    /// To ask where a character is.
+    var lines: TextLines?
     /// Double click: enter editing with the caret at that character.
     var onDoubleClick: (Int) -> Void = { _ in }
     var onCommit: (String) -> Void = { _ in }
@@ -31,13 +41,15 @@ struct SegmentTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> SegmentTextContainer {
         let view = SegmentTextContainer()
         view.textView.coordinator = context.coordinator
+        lines?.container = view
         return view
     }
 
     func updateNSView(_ view: SegmentTextContainer, context: Context) {
         context.coordinator.parent = self
         view.configure(text: text, style: style, editing: isEditing, caret: initialCaret, label: accessibilityLabel)
-        view.update(highlights: highlights, animated: !reduceMotion)
+        view.update(highlights: highlights)
+        view.follow(activeWord, animated: !reduceMotion)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: SegmentTextContainer, context: Context) -> CGSize? {
@@ -53,6 +65,13 @@ struct SegmentTextView: NSViewRepresentable {
     }
 }
 
+/// Where the characters of a text are.
+final class TextLines {
+    fileprivate weak var container: SegmentTextContainer?
+
+    func top(ofCharacter index: Int) -> CGFloat? { container?.top(ofCharacter: index) }
+}
+
 final class SegmentTextContainer: NSView {
     let textView = SegmentNSTextView()
     private let wordLayer = CALayer()
@@ -62,6 +81,10 @@ final class SegmentTextContainer: NSView {
     private var currentStyle: TX.TextStyle?
     private var lastHighlights = SegmentTextView.Highlights()
     private var wasEditing = false
+    private var activeWord: ActiveWord?
+    private var activeWordObservation: AnyCancellable?
+    private var wordRanges: [Range<String.Index>] = []
+    private var measured: (width: CGFloat, height: CGFloat)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -97,11 +120,15 @@ final class SegmentTextContainer: NSView {
         if styleChanged || (!editing && text != currentText) || (editing && !wasEditing) {
             currentText = text
             currentStyle = style
-            textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: Self.attributes(style)))
-            textView.typingAttributes = Self.attributes(style)
+            let attributes = Self.attributes(style, isRightToLeft: WritingScript.isRightToLeft(text))
+            textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+            textView.typingAttributes = attributes
+            wordRanges = EditorOperations.wordRanges(in: text)
+            measured = nil
+            needsLayout = true
             invalidateIntrinsicContentSize()
         }
-        textView.selectedTextAttributes = [.backgroundColor: TX.NSColors.selectionText]
+        textView.selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor]
         textView.isEditable = editing
         textView.isSelectable = true
         textView.setAccessibilityLabel(label)
@@ -115,12 +142,18 @@ final class SegmentTextContainer: NSView {
         } else if !editing && wasEditing, window?.firstResponder === textView {
             window?.makeFirstResponder(nil)
         }
+        if editing != wasEditing { needsLayout = true }
+        // What is typed changes the height.
+        if editing || wasEditing { measured = nil }
         wasEditing = editing
-        needsLayout = true
     }
 
-    static func attributes(_ style: TX.TextStyle) -> [NSAttributedString.Key: Any] {
+    static func attributes(_ style: TX.TextStyle, isRightToLeft: Bool = false) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
+        if isRightToLeft {
+            paragraph.baseWritingDirection = .rightToLeft
+            paragraph.alignment = .right
+        }
         paragraph.minimumLineHeight = style.lineHeight
         paragraph.maximumLineHeight = style.lineHeight
         let font = NSFont.systemFont(ofSize: style.size, weight: .regular)
@@ -134,31 +167,73 @@ final class SegmentTextContainer: NSView {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
+        if let measured, measured.width == width { return measured.height }
         guard let container = textView.textContainer, let manager = textView.layoutManager else { return 24 }
         container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         manager.ensureLayout(for: container)
         let used = manager.usedRect(for: container).height
-        return max(ceil(used), currentStyle?.lineHeight ?? 24)
+        let height = max(ceil(used), currentStyle?.lineHeight ?? 24)
+        measured = (width, height)
+        // The text is left as it was measured, which may not be how it is shown.
+        if width != bounds.width { needsLayout = true }
+        return height
+    }
+
+    func top(ofCharacter index: Int) -> CGFloat? {
+        guard bounds.width > 0, let manager = textView.layoutManager, index < (textView.string as NSString).length else { return nil }
+        return manager.lineFragmentRect(forGlyphAt: manager.glyphIndexForCharacter(at: index), effectiveRange: nil).minY
     }
 
     override func layout() {
         super.layout()
         textView.frame = bounds
         textView.textContainer?.containerSize = NSSize(width: bounds.width, height: .greatestFiniteMagnitude)
-        update(highlights: lastHighlights, animated: false)
+        drawMarks(lastHighlights)
+        drawActiveWord(activeWord?.index, animated: false)
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        update(highlights: lastHighlights, animated: false)
+        drawMarks(lastHighlights)
+        drawActiveWord(activeWord?.index, animated: false)
     }
 
     // MARK: Highlights
 
-    func update(highlights: SegmentTextView.Highlights, animated: Bool) {
-        let moving = highlights.activeWord != lastHighlights.activeWord
+    func follow(_ word: ActiveWord, animated: Bool) {
+        guard word !== activeWord else { return }
+        activeWord = word
+        activeWordObservation = word.$index.removeDuplicates().sink { [weak self] in self?.drawActiveWord($0, animated: animated) }
+    }
+
+    func update(highlights: SegmentTextView.Highlights) {
+        let old = lastHighlights
         lastHighlights = highlights
+        // The layout is about to draw everything.
+        guard !needsLayout else { return }
+        if highlights != old {
+            drawMarks(highlights)
+        }
+    }
+
+    /// Doubtful words and search matches.
+    private func drawMarks(_ highlights: SegmentTextView.Highlights) {
         guard let manager = textView.layoutManager, let container = textView.textContainer else { return }
+        let whole = NSRange(location: 0, length: (textView.string as NSString).length)
+        manager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: whole)
+        manager.removeTemporaryAttribute(.underlineColor, forCharacterRange: whole)
+        manager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
+        for range in highlights.selected where NSMaxRange(range) <= whole.length {
+            manager.addTemporaryAttribute(.backgroundColor, value: NSColor(TX.Colors.selectionRow), forCharacterRange: range)
+        }
+        if !textView.isEditable {
+            for range in highlights.doubtful where NSMaxRange(range) <= whole.length {
+                manager.addTemporaryAttributes([
+                    .underlineStyle: NSUnderlineStyle([.single, .patternDot]).rawValue,
+                    .underlineColor: TX.NSColors.textSecondary
+                ], forCharacterRange: range)
+            }
+        }
 
         // Search matches (amber 30 %, current 60 % with 1 px outline).
         matchLayers.forEach { $0.removeFromSuperlayer() }
@@ -178,18 +253,21 @@ final class SegmentTextContainer: NSView {
             return l
         }
 
-        // Active word: background word.active + 2 pt underline purple.400; 80 ms linear between words.
-        let ranges = EditorOperations.wordRanges(in: textView.string)
-        guard let index = highlights.activeWord, index < ranges.count, !textView.isEditable else {
+    }
+
+    /// Active word: background word.active + 2 pt underline orange.400; 80 ms linear between words.
+    private func drawActiveWord(_ activeWord: Int?, animated: Bool) {
+        guard let manager = textView.layoutManager, let container = textView.textContainer,
+              let index = activeWord, index < wordRanges.count, !textView.isEditable else {
             wordLayer.opacity = 0
             underlineLayer.opacity = 0
             return
         }
-        let nsRange = NSRange(ranges[index], in: textView.string)
+        let nsRange = NSRange(wordRanges[index], in: currentText)
         let glyphs = manager.glyphRange(forCharacterRange: nsRange, actualCharacterRange: nil)
         let rect = manager.boundingRect(forGlyphRange: glyphs, in: container).insetBy(dx: -2, dy: 2)
         CATransaction.begin()
-        CATransaction.setAnimationDuration(animated && moving && wordLayer.opacity > 0 ? 0.08 : 0)
+        CATransaction.setAnimationDuration(animated && wordLayer.opacity > 0 ? 0.08 : 0)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
         wordLayer.backgroundColor = TX.NSColors.wordActive.resolved(in: self)
         wordLayer.frame = rect
@@ -236,7 +314,9 @@ final class SegmentNSTextView: NSTextView {
             }
             if next.type == .leftMouseUp { break }
         }
-        if !dragged {
+        if !dragged, let onClickCharacter = parent.onClickCharacter {
+            onClickCharacter(charIndex)
+        } else if !dragged {
             let ranges = EditorOperations.wordRanges(in: string)
             let word = ranges.firstIndex { NSRange($0, in: string).contains(charIndex) || NSMaxRange(NSRange($0, in: string)) == charIndex }
             parent.onClick(word)

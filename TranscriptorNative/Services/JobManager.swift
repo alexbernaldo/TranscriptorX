@@ -41,13 +41,15 @@ final class JobManager: ObservableObject {
 
     // MARK: - Services
     private let transcriptionService = TranscriptionService.shared
-    private let preprocessor = AudioPreprocessor.shared
     private let storage = TranscriptionStorage.shared
     private let urlService = URLTranscriptionService.shared
 
     // MARK: - Worker State
     private var workerTask: Task<Void, Never>?
-    private var currentJobId: UUID?
+    /// The job in progress: cancelling it stops the model, the filters and the downloads.
+    private var currentWork: Task<Void, Never>?
+    /// Audio of the link in progress.
+    private var downloadedFile: URL?
     private var cancellationRequested = false
     private var linkObservers = Set<AnyCancellable>()
 
@@ -95,7 +97,7 @@ final class JobManager: ObservableObject {
         return idx + (waiting.contains { $0.status == .processing } ? 0 : 1)
     }
 
-    /// Model actually loaded in a running whisper process or retained in memory by FluidAudio (sidebar footer, spec 8.6).
+    /// Model actually loaded or retained in memory (sidebar footer, spec 8.6).
     var modelInUse: String? {
         if let memoryModel = ModelMemoryManager.shared.activeModelId {
             return memoryModel
@@ -108,10 +110,6 @@ final class JobManager: ObservableObject {
     }
 
     func job(_ id: UUID) -> TranscriptionJob? { jobs.first { $0.id == id } }
-
-    var stats: JobQueueStats {
-        JobQueueStats(jobs: jobs)
-    }
 
     // MARK: - Initialization
 
@@ -206,8 +204,7 @@ final class JobManager: ObservableObject {
         case .processing:
             cancellationRequested = true
             if job.isLink { urlService.cancel() }
-            transcriptionService.cancel()
-            preprocessor.cancel()
+            currentWork?.cancel()
             jobs[index].markCancelled()
             AppLogger.shared.log("Processing job cancelled: \(job.fileName)", category: .transcription)
         default:
@@ -237,6 +234,7 @@ final class JobManager: ObservableObject {
     func retry(jobId: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == jobId }),
               jobs[index].canRetry else { return }
+        forgetRecovery(of: jobs[index])
         jobs[index].prepareForRetry()
         var job = jobs[index]
         applyModelAvailability(to: &job, userInitiated: true)
@@ -274,11 +272,19 @@ final class JobManager: ObservableObject {
         guard let index = jobs.firstIndex(where: { $0.id == jobId }),
               jobs[index].status.isFinished || jobs[index].status == .recoverable else { return }
         let job = jobs.remove(at: index)
+        forgetRecovery(of: job)
         AppLogger.shared.log("Job removed: \(job.fileName)", category: .transcription)
+    }
+
+    /// A failed job that is removed or tried again does not come back the next time as «Recuperable».
+    private func forgetRecovery(of job: TranscriptionJob) {
+        guard let session = job.recoverySession else { return }
+        Task { try? await RecoveryManager.shared.completeTranscriptionSession(sessionId: session) }
     }
 
     /// Clear all finished jobs
     func clearFinished() {
+        jobs.filter { $0.status.isFinished }.forEach(forgetRecovery)
         jobs.removeAll { $0.status.isFinished }
         AppLogger.shared.log("Cleared all finished jobs", category: .transcription)
     }
@@ -375,6 +381,8 @@ final class JobManager: ObservableObject {
 
     /// Adds jobs that did not finish the last time (crash recovery, spec 6.26).
     func restoreRecoverable(_ items: [RecoveryManager.RecoveredItem], defaults: TranscriptionSettings) {
+        // Notes are only left when the app closed while recording: they are of the last one.
+        let recorded = items.filter { $0.type == .audio }.max { $0.date < $1.date }?.id
         for item in items {
             guard !jobs.contains(where: { $0.id == item.id }) else { continue }
             let input: URL
@@ -386,6 +394,7 @@ final class JobManager: ObservableObject {
             }
             var settings = defaults
             if let model = item.modelId { settings.selectedModelId = model }
+            if item.id == recorded { settings.notes = RecordingController.shared.notes.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty }
             var job = TranscriptionJob(id: item.id, fileURL: input, fileName: input.lastPathComponent,
                                        fileDuration: item.duration, settings: settings, source: .recovered)
             job.status = .recoverable
@@ -430,7 +439,10 @@ final class JobManager: ObservableObject {
 
         while let nextJob = jobs.first(where: { $0.status == .queued }) {
             if Task.isCancelled { break }
-            await processJob(id: nextJob.id)
+            let work = Task { await processJob(id: nextJob.id) }
+            currentWork = work
+            await work.value
+            currentWork = nil
             pruneCompleted()
         }
 
@@ -450,6 +462,9 @@ final class JobManager: ObservableObject {
         let announce: Bool
         switch (jobs[i].phase, phase) {
         case (.downloading, .downloading),
+             (.preprocessing, .preprocessing),
+             (.downloadingLanguageModel, .downloadingLanguageModel),
+             (.downloadingVoiceModel, .downloadingVoiceModel),
              (.downloadingSpeakerModels, .downloadingSpeakerModels),
              (.detectingSpeakers, .detectingSpeakers): announce = false
         default: announce = true
@@ -477,40 +492,31 @@ final class JobManager: ObservableObject {
     private func processJob(id: UUID) async {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
 
-        currentJobId = id
         cancellationRequested = false
-        preprocessor.resetCancellation()
         jobs[index].markProcessing()
+        // The history keeps its own copy, and a retry downloads the link again.
+        defer {
+            if let downloadedFile { try? FileManager.default.removeItem(at: downloadedFile) }
+            downloadedFile = nil
+        }
 
         // Links: fetch subtitles or audio first.
         if jobs[index].isLink {
             let handled = await processLinkStage(id: id)
-            if handled { currentJobId = nil; return }
-            guard let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].status == .processing else {
-                currentJobId = nil; return
-            }
+            if handled { return }
+            guard let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].status == .processing else { return }
         }
 
-        // Automático sin idioma: Whisper escucha 30 s y, si el idioma lo admite Rápido, se usa Rápido.
-        if let pending = self.job(id), pending.modelWasAutomatic, pending.settings.language == "auto",
-           ModelCatalog.descriptor(id: pending.settings.selectedModelId)?.engine == .whisper,
-           let refined = await refineAutomaticModel(for: pending),
-           let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].status == .processing {
-            jobs[i].settings.selectedModelId = refined.modelId
-            jobs[i].languageNotice = refined.notice
-            jobs[i].detectedLanguage = refined.language
-        }
+        // Sin idioma elegido: se escucha cuál es, por si el modelo no lo conoce o hay otro mejor para él.
+        await hearLanguage(id: id)
 
-        guard let jobIndex = jobs.firstIndex(where: { $0.id == id }), jobs[jobIndex].status == .processing else {
-            currentJobId = nil; return
-        }
+        guard let jobIndex = jobs.firstIndex(where: { $0.id == id }), jobs[jobIndex].status == .processing else { return }
         let job = jobs[jobIndex]
 
         // The model could have been removed after queueing.
         if !transcriptionService.isModelDownloaded(job.settings.selectedModelId) {
             jobs[jobIndex].status = .waitingModel
             jobs[jobIndex].phase = .waitingModel
-            currentJobId = nil
             return
         }
 
@@ -520,55 +526,44 @@ final class JobManager: ObservableObject {
             audioURL: job.fileURL,
             modelId: job.settings.selectedModelId
         )
-        var walDidUpdate = false
-        var walSegmentCount = 0
-        var walPendingSegments: [RecoveryManager.TranscriptionManifest.PartialSegment] = []
+        if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].recoverySession = walSessionId }
+        /// Saves the text so far, in case the app closes before the end.
+        @Sendable func remember(_ segments: [TranscriptionService.LiveSegment], as status: RecoveryManager.TranscriptionManifest.Status) async {
+            guard let walSessionId else { return }
+            let partial = segments.map {
+                RecoveryManager.TranscriptionManifest.PartialSegment(startTime: $0.startTime, endTime: $0.endTime, text: $0.text, speaker: nil)
+            }
+            try? await RecoveryManager.shared.updateTranscriptionProgress(sessionId: walSessionId, status: status, newSegments: partial)
+        }
+        let batcher = SegmentBatcher { [weak self] segments in
+            Task { @MainActor in self?.appendStreamSegments(id: id, segments) }
+            Task { await remember(segments, as: .processing) }
+        }
+
+        // «Más idiomas» uses the letters of the language that was heard.
+        var settings = job.settings
+        if settings.language == "auto", let heard = job.detectedLanguage,
+           ModelCatalog.descriptor(id: settings.selectedModelId)?.engine == .omnilingual {
+            settings.language = heard
+        }
 
         do {
-            let preprocessOptions = AudioPreprocessor.Options(
-                isolateVoice: job.settings.isolateVoice,
-                denoise: job.settings.deepfilter,
-                normalize: job.settings.normalize,
-                useVAD: job.settings.useVAD
-            )
-
             let result = try await transcriptionService.transcribe(
                 file: job.fileURL,
                 modelId: job.settings.selectedModelId,
-                settings: job.settings,
-                preprocessOptions: preprocessOptions,
-                onProgress: { [weak self] progress, message in
+                settings: settings,
+                onProgress: { [weak self] progress in
                     Task { @MainActor in
-                        self?.updateJobProgress(id: id, overall: progress, message: message)
+                        self?.updateJobProgress(id: id, overall: progress)
                     }
                 },
-                onSegment: { [weak self] segment in
-                    walSegmentCount += 1
-                    walPendingSegments.append(
-                        RecoveryManager.TranscriptionManifest.PartialSegment(
-                            startTime: segment.startTime,
-                            endTime: segment.endTime,
-                            text: segment.text,
-                            speaker: nil))
-                    if !walDidUpdate || walSegmentCount % 10 == 0 {
-                        walDidUpdate = true
-                        let batch = walPendingSegments
-                        walPendingSegments.removeAll(keepingCapacity: true)
-                        if let walSessionId {
-                            Task { try? await RecoveryManager.shared.updateTranscriptionProgress(
-                                sessionId: walSessionId, status: .processing, newSegments: batch) }
-                        }
-                    }
-                    Task { @MainActor in
-                        self?.appendStreamSegment(id: id, segment: segment)
-                        self?.noteDetectedLanguage(id: id)
-                    }
-                },
+                onSegment: { batcher.add($0) },
                 onPhase: { [weak self] phase in
                     Task { @MainActor in self?.setPhase(id, phase) }
                 }
             )
 
+            appendStreamSegments(id: id, batcher.drain())
             if cancellationRequested {
                 if let idx = jobs.firstIndex(where: { $0.id == id }) {
                     jobs[idx].markCancelled()
@@ -583,6 +578,14 @@ final class JobManager: ObservableObject {
                         message: TXL.t("speakers.failed.message", "La transcripción se ha guardado sin hablantes. La primera vez hace falta conexión para descargar el modelo de hablantes."),
                         details: speakerError))
                 }
+                if !result.failedFilters.isEmpty {
+                    WorkspaceState.shared.post(BannerItem(
+                        key: "filters:\(id)", kind: .warning,
+                        title: result.failedFilters.map(\.failureText).joined(separator: " "),
+                        message: TXL.f("filters.failed.message", "%@ se ha transcrito con el audio original.", jobs[idx].displayTitle)))
+                }
+                // The engine has read it all: it knows the language better than who heard some pieces.
+                if job.settings.language == "auto", let language = result.language { jobs[idx].detectedLanguage = language }
                 jobs[idx].markCompleted(with: result)
                 await saveJobToHistory(job: jobs[idx])
                 if let walSessionId { try? await RecoveryManager.shared.completeTranscriptionSession(sessionId: walSessionId) }
@@ -595,45 +598,96 @@ final class JobManager: ObservableObject {
                     if let walSessionId { try? await RecoveryManager.shared.completeTranscriptionSession(sessionId: walSessionId) }
                 } else {
                     jobs[idx].markFailed(error: error.localizedDescription, info: Self.classify(error))
-                    if let walSessionId {
-                        let batch = walPendingSegments
-                        walPendingSegments.removeAll(keepingCapacity: true)
-                        try? await RecoveryManager.shared.updateTranscriptionProgress(
-                            sessionId: walSessionId, status: .interrupted, newSegments: batch)
-                    }
+                    await remember(batcher.drain(), as: .interrupted)
                     AppLogger.shared.logError(error, context: "Job failed: \(job.fileName)", category: .transcription)
                 }
             }
         }
 
         onJobFinished?(id)
-        currentJobId = nil
     }
 
-    /// Probe de idioma (Whisper, 30 s) para Automático. Devuelve el modelo afinado o `nil`.
-    private func refineAutomaticModel(for job: TranscriptionJob) async -> (modelId: String, notice: String, language: String)? {
-        let fast = ModelEngineSettings.fastModelId
-        let installed = ModelStorageService.shared.installedModelIds()
-        guard installed.contains(fast),
-              let whisper = ModelResolver.whisperFallbackOrder.reversed().first(where: { installed.contains($0) }),
-              let language = await transcriptionService.detectLanguage(file: job.fileURL, modelId: whisper) else { return nil }
+    /// Escucha el idioma de un trabajo que no lo tiene elegido y, si su modelo no lo conoce, lo cambia por otro que sí.
+    private func hearLanguage(id: UUID) async {
+        // Un Whisper elegido a mano conoce casi todos y dice él mismo cuál es.
+        guard let job = self.job(id), job.settings.language == "auto",
+              let model = ModelCatalog.descriptor(id: job.settings.selectedModelId), !model.isEnglishOnly,
+              model.engine != .whisper || job.modelWasAutomatic else { return }
+        var heard: HeardLanguages?
+        do {
+            heard = try await SpokenLanguageDetector.shared.languages(in: job.fileURL) { [weak self] fraction in
+                Task { @MainActor in self?.setPhase(id, .downloadingLanguageModel(fraction: fraction)) }
+            }
+        } catch {
+            // Sin conexión la primera vez, o un audio que solo el motor sabe abrir.
+            AppLogger.shared.logError(error, context: "Language detector", category: .transcription)
+        }
+        if model.engine == .omnilingual {
+            // It hears them all, and the language only decides the letters.
+            if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].detectedLanguage = heard?.sameLetters }
+            return
+        }
+        guard let language = await language(of: job, heard: heard, model: model),
+              let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].status == .processing else { return }
+
         let task: ModelTask
         if case .recording = job.source { task = .recording } else { task = .files }
-        var probe = job.settings
-        probe.language = language
-        probe.selectedModelId = ModelSelection.autoToken
-        let refined = ModelSelection.prepare(probe, task: task).settings.selectedModelId
-        guard installed.contains(refined) else { return nil }
-        AppLogger.shared.log("Language probe: \(language) → \(refined)", category: .transcription)
-        return (refined, TXL.f("job.languageDetected", "Idioma detectado: %@", TXFormat.languageName(language)), language)
+        var asked = job.settings
+        if job.modelWasAutomatic { asked.selectedModelId = ModelSelection.autoToken }
+        let prepared = ModelSelection.prepare(asked, task: task, detectedLanguage: language)
+        let used = prepared.settings.selectedModelId
+        // With a model that already hears it, the better one is only used if it is here.
+        guard !model.languages.contains(language) || ModelStorageService.shared.isDownloaded(used) else { return }
+        jobs[i].detectedLanguage = language
+        jobs[i].languageNotice = TXL.f("job.languageDetected", "Idioma detectado: %@", TXFormat.languageName(language))
+        if case .incompatible(let requested, let used, let reason)? = prepared.notice {
+            WorkspaceState.shared.post(BannerItem(
+                key: "model-switch:\(id)", kind: .info,
+                title: ModelNoticeText.switched(requested: requested, used: used, reason: reason, language: language),
+                message: nil, details: nil))
+        }
+        guard used != model.id else { return }
+        AppLogger.shared.log("Language heard: \(language), \(model.id) → \(used)", category: .transcription)
+        jobs[i].settings.selectedModelId = used
+        await releaseWhisper(before: used)
+    }
+
+    /// The language, when it asks for another model. A mistake would cost the whole transcription, so Whisper,
+    /// if there is one, confirms what is not certain.
+    private func language(of job: TranscriptionJob, heard: HeardLanguages?, model: ModelDescriptor) async -> String? {
+        if model.engine == .whisper {
+            if let certain = heard?.certain { return certain }
+            return await askWhisper(about: job)
+        }
+        guard let heard, heard.seemsOutside(model.languages) else { return nil }
+        let hasWhisper = ModelStorageService.shared.installedModelIds().contains { ModelCatalog.descriptor(id: $0)?.engine == .whisper }
+        let language = hasWhisper ? await askWhisper(about: job) : heard.certain
+        return language.flatMap { model.languages.contains($0) ? nil : $0 }
+    }
+
+    /// Tarda más que el detector y se equivoca menos entre idiomas parecidos.
+    private func askWhisper(about job: TranscriptionJob) async -> String? {
+        let installed = ModelStorageService.shared.installedModelIds()
+        guard let whisper = ModelResolver.languageProbeOrder.first(where: { installed.contains($0) }) else { return nil }
+        let code = try? await WhisperEngine.shared.detectLanguage(file: job.fileURL, modelId: whisper)
+        return code.flatMap { $0 }.flatMap(SpokenLanguages.base)
+    }
+
+    /// The two models at once would not fit in a Mac with little memory.
+    private func releaseWhisper(before modelId: String) async {
+        guard ModelCatalog.descriptor(id: modelId)?.engine != .whisper else { return }
+        await WhisperEngine.shared.cleanup(keeping: ModelMemoryManager.shared.pinnedModelId)
     }
 
     /// Rápido no dice qué idioma oye: se deduce del texto en cuanto llegan los segmentos.
     private func noteDetectedLanguage(id: UUID) {
         guard let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].languageNotice == nil,
               jobs[i].settings.language == "auto",
-              ModelCatalog.descriptor(id: jobs[i].settings.selectedModelId)?.engine == .parakeet,
-              let code = ParakeetEngine.detectLanguage(of: jobs[i].streamingText) else { return }
+              let engine = ModelCatalog.descriptor(id: jobs[i].settings.selectedModelId)?.engine,
+              engine == .parakeet || engine == .cohere,
+              let code = engine == .cohere
+                  ? CohereEngine.detectLanguage(of: jobs[i].streamingText)?.rawValue
+                  : ParakeetEngine.detectLanguage(of: jobs[i].streamingText) else { return }
         jobs[i].languageNotice = TXL.f("job.languageDetected", "Idioma detectado: %@", TXFormat.languageName(code))
         jobs[i].detectedLanguage = code
     }
@@ -653,13 +707,10 @@ final class JobManager: ObservableObject {
             }
         }
         if let te = error as? TranscriptionError {
-            switch te {
-            case .whisperNotInstalled:
-                return JobError(kind: .missingDependency("whisper"), message: es ? "Falta whisper" : "whisper is missing",
-                                technicalDetails: te.errorDescription)
-            default:
-                return JobError(kind: .engine, message: te.errorDescription ?? "", technicalDetails: te.errorDescription)
-            }
+            return JobError(kind: .engine, message: te.errorDescription ?? "", technicalDetails: te.errorDescription)
+        }
+        if let whisper = error as? WhisperError {
+            return JobError(kind: .engine, message: whisper.errorDescription ?? "", technicalDetails: String(describing: whisper))
         }
         return JobError(kind: .other, message: error.localizedDescription, technicalDetails: String(describing: error))
     }
@@ -673,36 +724,27 @@ final class JobManager: ObservableObject {
 
         if job.urlMethod == .subtitles {
             setPhase(id, .fetchingSubtitles)
-            urlService.$usingFallbackMethod
-                .filter { $0 }
-                .sink { [weak self] _ in self?.setPhase(id, .retryingDownload) }
-                .store(in: &linkObservers)
-            urlService.usingFallbackMethod = false
-            await urlService.transcribe(urlString: link, shouldDownloadAudioFirst: false)
-            linkObservers.removeAll()
+            let subtitles = await urlService.subtitles(of: link, language: job.settings.language)
             guard !cancellationRequested else { markCancelled(id); return true }
-
-            if let text = urlService.transcriptionResult, !text.isEmpty {
-                await saveSubtitlesDocument(id: id, link: link, text: text)
+            if let subtitles {
+                saveSubtitlesDocument(id: id, link: link, subtitles: subtitles)
                 return true
             }
             // No subtitles: the audio is transcribed on this Mac instead (spec 8.3).
-            let error = urlService.error
-            if error == .subtitlesDisabled || error == .noTranscriptAvailable {
+            guard urlService.error == .subtitlesDisabled else {
+                failLink(id, error: urlService.error ?? .subtitlesDisabled)
+                return true
+            }
+            if let i = jobs.firstIndex(where: { $0.id == id }) {
+                jobs[i].urlMethod = .audio
+                jobs[i].subtitlesFallback = true
+            }
+            if !transcriptionService.isModelDownloaded(job.settings.selectedModelId) {
                 if let i = jobs.firstIndex(where: { $0.id == id }) {
-                    jobs[i].urlMethod = .audio
-                    jobs[i].subtitlesFallback = true
+                    jobs[i].status = .waitingModel
+                    jobs[i].phase = .waitingModel
                 }
-                if !transcriptionService.isModelDownloaded(job.settings.selectedModelId) {
-                    if let i = jobs.firstIndex(where: { $0.id == id }) {
-                        jobs[i].status = .waitingModel
-                        jobs[i].phase = .waitingModel
-                    }
-                    ModelDownloadCenter.shared.download(job.settings.selectedModelId)
-                    return true
-                }
-            } else {
-                failLink(id, error: error ?? .noTranscriptAvailable)
+                ModelDownloadCenter.shared.download(job.settings.selectedModelId)
                 return true
             }
         }
@@ -715,16 +757,18 @@ final class JobManager: ObservableObject {
                 self?.setPhase(id, .downloading(received: received, total: total, fraction: fraction))
             }
             .store(in: &linkObservers)
-        let downloaded = await urlService.downloadAudioFromURL(urlString: link)
+        let downloaded = await urlService.downloadAudio(of: link)
+        downloadedFile = downloaded?.file
         linkObservers.removeAll()
         guard !cancellationRequested else { markCancelled(id); return true }
-        guard let file = downloaded, let i = jobs.firstIndex(where: { $0.id == id }) else {
+        guard let downloaded, let i = jobs.firstIndex(where: { $0.id == id }) else {
             failLink(id, error: urlService.error ?? .downloadFailed(""))
             return true
         }
-        jobs[i].fileURL = file
-        jobs[i].fileName = Self.cleanDownloadedName(file.lastPathComponent)
-        if let d = try? await AVURLAsset(url: file).load(.duration), CMTimeGetSeconds(d).isFinite {
+        jobs[i].fileURL = downloaded.file
+        jobs[i].fileName = Self.cleanDownloadedName(downloaded.file.lastPathComponent)
+        jobs[i].linkTitle = downloaded.title
+        if let d = try? await AVURLAsset(url: downloaded.file).load(.duration), CMTimeGetSeconds(d).isFinite {
             jobs[i].fileDuration = CMTimeGetSeconds(d)
         }
         return false
@@ -738,7 +782,9 @@ final class JobManager: ObservableObject {
     }
 
     private func markCancelled(_ id: UUID) {
-        if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].markCancelled() }
+        if let i = jobs.firstIndex(where: { $0.id == id }) {
+            jobs[i].markCancelled()
+        }
     }
 
     private func failLink(_ id: UUID, error: URLTranscriptionService.TranscriptionError) {
@@ -748,15 +794,24 @@ final class JobManager: ObservableObject {
                            info: JobError(kind: .link(error), message: error.errorDescription ?? "", technicalDetails: details))
     }
 
-    private func saveSubtitlesDocument(id: UUID, link: String, text: String) async {
+    private func saveSubtitlesDocument(id: UUID, link: String, subtitles: URLTranscriptionService.Subtitles) {
         guard let i = jobs.firstIndex(where: { $0.id == id }) else { return }
-        let result = TranscriptionResult(plainText: text)
-        jobs[i].markCompleted(with: result)
-        let title = URL(string: link)?.host ?? link
+        let segments = SegmentPostProcessor.current()?.process(subtitles.segments) ?? subtitles.segments
+        jobs[i].linkTitle = subtitles.title
+        jobs[i].markCompleted(with: TranscriptionResult(segments: segments))
+
+        let title = subtitles.title ?? URL(string: link)?.host ?? link
         let transcription = Transcription(
-            id: id, title: title, text: text,
-            language: jobs[i].settings.language == "auto" ? "es" : jobs[i].settings.language,
-            duration: 0, createdAt: Date(), sourceURL: URL(string: link)
+            id: id,
+            title: title,
+            text: segments.map(\.text).joined(separator: " "),
+            language: subtitles.language,
+            duration: segments.last?.endTime ?? 0,
+            createdAt: Date(),
+            sourceURL: URL(string: link),
+            segments: segments,
+            modelId: nil,
+            engine: "youtube"
         )
         storage.saveTranscription(transcription)
         LibraryStore.shared.didSave(transcription)
@@ -765,24 +820,25 @@ final class JobManager: ObservableObject {
 
     // MARK: - Helpers
 
-    private func updateJobProgress(id: UUID, overall: Double, message: String) {
+    private func updateJobProgress(id: UUID, overall: Double) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        if jobs[index].phase == .transcribing {
-            // Whisper's own percentage (the pipeline maps it to 30–100 %).
-            let whisper = min(max((overall - 0.3) / 0.7, 0), 1)
-            jobs[index].hasMeasuredProgress = true
-            jobs[index].updateProgress(Int((whisper * 100).rounded()), message: message)
-        } else {
-            jobs[index].statusMessage = message
-        }
+        let progress = Int((min(max(overall, 0), 1) * 100).rounded())
+        // The engines report many times for each percent, and each change draws the window and the menus again.
+        guard jobs[index].progress != progress || !jobs[index].hasMeasuredProgress, jobs[index].phase == .transcribing else { return }
+        jobs[index].measure(progress)
     }
 
-    private func appendStreamSegment(id: UUID, segment: TranscriptionService.LiveSegment) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        let s = StreamSegment(start: segment.startTime, end: segment.endTime, text: segment.text)
-        jobs[index].streamSegments.append(s)
-        jobs[index].appendStreamingText(segment.text + " ")
-        onStreamSegment?(id, s)
+    private func appendStreamSegments(id: UUID, _ segments: [TranscriptionService.LiveSegment]) {
+        guard !segments.isEmpty, let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        let new = segments.map { StreamSegment(start: $0.startTime, end: $0.endTime, text: $0.text) }
+        var job = jobs[index]
+        job.streamSegments += new
+        // The two tracks of a meeting are transcribed one after the other.
+        if job.source.isRecording || job.source == .recovered { job.streamSegments.sort { $0.start < $1.start } }
+        job.appendStreamingText(new.map { $0.text + " " }.joined())
+        jobs[index] = job
+        noteDetectedLanguage(id: id)
+        new.forEach { onStreamSegment?(id, $0) }
     }
 
     private func publishCompletion(id: UUID, title: String) {
@@ -791,6 +847,16 @@ final class JobManager: ObservableObject {
         if completions.count > 10 { completions.removeLast() }
         completed.send(completion)
         AppLogger.shared.log("Job saved to history: \(title)", category: .transcription)
+    }
+
+    /// webm, ogg and mkv are kept as M4A, which the app can play.
+    private func persistPlayableAudio(of job: TranscriptionJob) async -> URL? {
+        guard !AudioLoader.canDecode(job.fileURL), let workspace = try? JobWorkspace() else {
+            return storage.persistAudioFile(from: job.fileURL, for: job.id)
+        }
+        defer { workspace.remove() }
+        let copy = try? await AudioPreprocessor.playableCopy(of: job.fileURL, in: workspace)
+        return storage.persistAudioFile(from: copy ?? job.fileURL, for: job.id)
     }
 
     private func saveJobToHistory(job: TranscriptionJob) async {
@@ -803,7 +869,7 @@ final class JobManager: ObservableObject {
             .replacingOccurrences(of: "_", with: " ")
             .replacingOccurrences(of: "-", with: " ")
             .trimmingCharacters(in: .whitespaces)
-        title = cleanedTitle.isEmpty ? localized("Transcripción", "Transcription") : String(cleanedTitle.prefix(50))
+        title = job.linkTitle ?? (cleanedTitle.isEmpty ? localized("Transcripción", "Transcription") : String(cleanedTitle.prefix(50)))
         if case .recording = job.source,
            let meeting = MeetingWatcherService.shared.meetingState.currentSuggestedTitle, !meeting.isEmpty {
             title = String(meeting.replacingOccurrences(of: "/", with: "-").prefix(60))
@@ -812,13 +878,25 @@ final class JobManager: ObservableObject {
         let transcriptionId = job.id
         let persistedAudioURL: URL?
         if job.settings.keepAudioFileInHistory {
-            persistedAudioURL = storage.persistAudioFile(from: job.fileURL, for: transcriptionId)
+            persistedAudioURL = await persistPlayableAudio(of: job)
         } else {
             persistedAudioURL = nil
             storage.deleteAudioFile(for: transcriptionId)
         }
 
-        let transcription = Transcription(
+        var speakerNames = result.speakerNames
+        if job.source.isRecording || job.source == .recovered {
+            // Without separate tracks, the loudness of the microphone says who is at it.
+            if speakerNames == nil, let data = try? Data(contentsOf: RecordingCompanions.energy(of: job.fileURL)),
+               let profile = try? JSONDecoder().decode(EnergyProfile.self, from: data),
+               let me = MeetingSpeakerLabeler.meSpeaker(
+                   segments: result.segments, frames: profile.frames, frameSeconds: profile.frameSeconds) {
+                speakerNames = ["\(me)": TXL.t("speakers.me", "Yo")]
+            }
+            RecordingCompanions.remove(of: job.fileURL)
+        }
+
+        var transcription = Transcription(
             id: transcriptionId,
             title: title,
             text: result.plainText,
@@ -827,15 +905,34 @@ final class JobManager: ObservableObject {
             createdAt: Date(),
             sourceURL: persistedAudioURL,
             segments: result.segments.isEmpty ? nil : result.segments,
+            speakerNames: speakerNames,
             modelId: job.settings.selectedModelId,
-            engine: ModelCatalog.descriptor(id: job.settings.selectedModelId)?.engine.rawValue
+            engine: ModelCatalog.descriptor(id: job.settings.selectedModelId)?.engine.rawValue,
+            unheardSpans: result.unheardSpans
         )
 
+        if ModelCapabilities.writesStyles(job.settings.selectedModelId), transcription.segments != nil {
+            transcription.transcriptStyle = job.settings.transcriptStyle ?? .clean
+        }
+        transcription.context = job.settings.context
+        transcription.ownNotes = job.settings.notes
+        if job.source.isRecording || job.source == .recovered { transcription.recordingURL = job.fileURL }
+
+        transcription.suggestedNames = await KnownVoices.shared.names(for: transcription, audio: persistedAudioURL ?? job.fileURL)
+
         storage.saveTranscription(transcription)
+
+        let anomalyReport = TranscriptionAnomalyDetector.analyze(
+            result.segments, duration: transcription.duration, unheard: result.unheardSpans)
+        if anomalyReport.hasAnomalies {
+            AppLogger.shared.log("Anomalies: \(anomalyReport)", level: .warning, category: .transcription)
+        }
+
         // The history learns about the document before the completion is announced, so
         // opening it from the job view does not race the asynchronous reload.
         LibraryStore.shared.didSave(transcription)
         publishCompletion(id: transcriptionId, title: title)
+        NotesDestination.documentIsReady(transcription)
 
         // Watch folders: auto-export next to the source file when enabled
         if WatchedFoldersManager.shared.autoExport,

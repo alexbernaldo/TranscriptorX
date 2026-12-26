@@ -1,5 +1,12 @@
 import SwiftUI
 
+extension View {
+    /// Arabic, Hebrew and others start each line on the right.
+    func txReadingDirection(of text: String) -> some View {
+        environment(\.layoutDirection, WritingScript.isRightToLeft(text) ? .rightToLeft : .leftToRight)
+    }
+}
+
 /// Wrapping layout for chips and tags.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8

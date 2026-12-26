@@ -9,7 +9,8 @@ struct HistoryItem: Identifiable, Equatable {
     var duration: TimeInterval
     var speakerCount: Int
     var hasFavorites: Bool
-    var isLink: Bool
+    /// Only when it says something: a link, a video or a recording.
+    let symbol: String?
     var language: String
 
     init(_ t: Transcription) {
@@ -20,13 +21,35 @@ struct HistoryItem: Identifiable, Equatable {
         let segments = t.segments ?? []
         speakerCount = Set(segments.filter { !$0.isDeleted }.compactMap(\.speaker)).count
         hasFavorites = t.isFavorite || segments.contains { $0.isFavorite && !$0.isDeleted }
-        if let url = t.sourceURL { isLink = !url.isFileURL } else { isLink = false }
+        symbol = Self.symbol(of: t.sourceURL, title: t.title)
         language = t.language
     }
 
-    /// «12 oct · 42 min · 3 hablantes»
+    init(id: UUID, title: String, createdAt: Date, duration: TimeInterval, speakerCount: Int, hasFavorites: Bool,
+         sourceURL: URL?, language: String) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.duration = duration
+        self.speakerCount = speakerCount
+        self.hasFavorites = hasFavorites
+        symbol = Self.symbol(of: sourceURL, title: title)
+        self.language = language
+    }
+
+    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
+    /// How the app names its recordings, in both languages.
+    private static let recordingPrefixes = ["Grabación ", "Recording "]
+
+    private static func symbol(of source: URL?, title: String) -> String? {
+        if let source, !source.isFileURL { return "link" }
+        if recordingPrefixes.contains(where: title.hasPrefix) { return "mic" }
+        return source.map { videoExtensions.contains($0.pathExtension.lowercased()) } == true ? "film" : nil
+    }
+
+    /// «10:42 · 42 min · 3 hablantes»: the group already says the day.
     var metadataLine: String {
-        var parts = [TXFormat.shortDate(createdAt)]
+        var parts = [TXFormat.shortMoment(createdAt)]
         if duration > 0 { parts.append(TXFormat.shortDuration(duration)) }
         if speakerCount > 0 {
             parts.append(TXL.n("history.speakers", "%d hablante", "%d hablantes", speakerCount))
@@ -100,29 +123,48 @@ final class LibraryStore: ObservableObject {
     /// Set once per launch when the legacy JSON was migrated (or failed to).
     @Published private(set) var migrationOutcome: TranscriptionDatabase.MigrationOutcome = .none
 
-    private var documents: [UUID: Transcription] = [:]
+    /// A document whose content has changed outside the editor.
+    let documentChanged = PassthroughSubject<UUID, Never>()
+
+    /// The last documents used, the most recent at the end.
+    private var recent: [Transcription] = []
+    private static let recentLimit = 8
+    private var reloadNumber = 0
+    /// Saved while the list was being read: the list may have an older version.
+    private var savedMeanwhile: Set<UUID> = []
     private var searchTask: Task<Void, Never>?
     private var observer: Any?
     private let storage = TranscriptionStorage.shared
 
     private init() {
         if TranscriptionDatabase.needsLegacyMigration { state = .migrating }
-        observer = NotificationCenter.default.addObserver(forName: .transcriptionsDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.reload() }
+        observer = NotificationCenter.default.addObserver(
+            forName: .transcriptionsDidChange, object: nil, queue: .main
+        ) { [weak self] notification in
+            let ids = notification.userInfo?[TranscriptionStorage.changedIds] as? [UUID]
+            Task { @MainActor in self?.contentChanged(ids) }
         }
         reload()
+        Task.detached(priority: .utility) { [storage] in
+            if storage.completeOldRows() { await MainActor.run { self.reload() } }
+        }
     }
 
     // MARK: Loading
 
     func reload() {
         let storage = self.storage
+        reloadNumber += 1
+        savedMeanwhile = []
+        let number = reloadNumber
         Task.detached(priority: .userInitiated) {
-            let all = storage.loadTranscriptions()
-            let trash = storage.loadTrashEntries()
+            DocumentSaver.shared.flush()
+            let items = storage.loadItems()
+            let trash = storage.loadTrash()
             let outcome = storage.migrationOutcome
             await MainActor.run {
-                self.apply(all: all, trash: trash)
+                guard number == self.reloadNumber else { return }
+                self.apply(items, trash: trash)
                 if self.state != .ready {
                     self.state = .ready
                     self.migrationOutcome = outcome
@@ -131,17 +173,26 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private func contentChanged(_ ids: [UUID]?) {
+        if let ids { recent.removeAll { ids.contains($0.id) } } else { recent = [] }
+        reload()
+        ids?.forEach(documentChanged.send)
+    }
+
     func retryMigration() {
         state = TranscriptionDatabase.needsLegacyMigration ? .migrating : .loading
         reload()
     }
 
-    private func apply(all: [Transcription], trash entries: [(transcription: Transcription, deletedAt: Date)]) {
-        documents = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-        items = all.map(HistoryItem.init)
-        sections = Self.group(items)
+    private func apply(_ rows: [HistoryItem], trash rowsInTrash: [(id: UUID, title: String, deletedAt: Date)]) {
+        let newer = items.filter { savedMeanwhile.contains($0.id) }
+        let updated = (rows.filter { !savedMeanwhile.contains($0.id) } + newer).sorted { $0.createdAt > $1.createdAt }
+        if updated != items {
+            items = updated
+            sections = Self.group(items)
+        }
         let retention = UserDefaults.standard.object(forKey: "trashRetentionDays") as? Int ?? 30
-        trash = entries.map { TrashItem(id: $0.transcription.id, title: $0.transcription.title, deletedAt: $0.deletedAt, retentionDays: retention) }
+        trash = rowsInTrash.map { TrashItem(id: $0.id, title: $0.title, deletedAt: $0.deletedAt, retentionDays: retention) }
         if !query.isEmpty { scheduleSearch(immediate: true) }
     }
 
@@ -172,17 +223,42 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Documents
 
-    func document(_ id: UUID) -> Transcription? { documents[id] }
+    /// The document, read from the history if it was not used lately; nil when it is not in the active history.
+    func document(_ id: UUID) -> Transcription? {
+        guard contains(id) else { return nil }
+        let document = DocumentSaver.shared.pending(id) ?? recent.first { $0.id == id } ?? storage.find(id: id)
+        if let document { remember(document) }
+        return document
+    }
+
+    /// The same without stopping the interface, for many documents in a row.
+    func loadDocument(_ id: UUID) async -> Transcription? {
+        guard contains(id) else { return nil }
+        if let document = DocumentSaver.shared.pending(id) ?? recent.first(where: { $0.id == id }) { return document }
+        let storage = self.storage
+        return await Task.detached(priority: .userInitiated) { storage.find(id: id) }.value
+    }
+
+    func contains(_ id: UUID) -> Bool { item(id) != nil }
 
     func item(_ id: UUID) -> HistoryItem? { items.first { $0.id == id } }
 
+    private func remember(_ document: Transcription) {
+        recent.removeAll { $0.id == document.id }
+        recent.append(document)
+        if recent.count > Self.recentLimit { recent.removeFirst() }
+    }
+
     /// Editor saves update the in-memory list without reloading everything.
     func didSave(_ t: Transcription) {
-        documents[t.id] = t
+        remember(t)
+        savedMeanwhile.insert(t.id)
+        let item = HistoryItem(t)
         if let i = items.firstIndex(where: { $0.id == t.id }) {
-            items[i] = HistoryItem(t)
+            guard items[i] != item else { return }
+            items[i] = item
         } else {
-            items.insert(HistoryItem(t), at: 0)
+            items.insert(item, at: 0)
         }
         sections = Self.group(items)
     }
@@ -211,19 +287,21 @@ final class LibraryStore: ObservableObject {
         }
         isSearching = true
         let storage = self.storage
-        let known = items
         searchTask = Task { [weak self] in
             if !immediate { try? await Task.sleep(nanoseconds: 120_000_000) }
             guard !Task.isCancelled else { return }
-            let hits: [SearchHit] = await Task.detached(priority: .userInitiated) {
-                let found = storage.searchTranscriptions(matching: q)
-                return found.map { t in
-                    let item = known.first { $0.id == t.id } ?? HistoryItem(t)
-                    let (snippet, ranges, count) = LibraryStore.excerpt(text: t.text, title: t.title, query: q)
-                    return SearchHit(id: t.id, item: item, snippet: snippet, matchRanges: ranges, matchCount: count)
+            let search = Task.detached(priority: .userInitiated) {
+                DocumentSaver.shared.flush()
+                var hits: [SearchHit] = []
+                for found in storage.searchTranscriptions(matching: q) {
+                    // The first letters are in every document: the next key stops their search.
+                    guard !Task.isCancelled else { return hits }
+                    let (snippet, ranges, count) = LibraryStore.excerpt(text: found.text, title: found.item.title, query: q)
+                    hits.append(SearchHit(id: found.item.id, item: found.item, snippet: snippet, matchRanges: ranges, matchCount: count))
                 }
-                .sorted { $0.matchCount > $1.matchCount }
-            }.value
+                return hits.sorted { $0.matchCount > $1.matchCount }
+            }
+            let hits = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
             guard !Task.isCancelled, let self else { return }
             self.searchResults = SearchResults(query: q, hits: hits)
             self.isSearching = false

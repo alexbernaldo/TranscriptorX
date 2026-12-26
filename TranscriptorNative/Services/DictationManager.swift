@@ -24,6 +24,7 @@ final class DictationManager: ObservableObject {
                 unregisterHotKey()
                 if isDictating { cancel() }
             }
+            DictationReadiness.shared.refresh()
         }
     }
     @Published var isDictating = false
@@ -47,8 +48,10 @@ final class DictationManager: ObservableObject {
         case noAccessibility
         case noMicrophone
         case unavailable(String)
+        /// The user has fixed these words in what was pasted.
+        case suggestion([String])
     }
-    @Published private(set) var phase: Phase = .idle
+    @Published var phase: Phase = .idle
     private var hideTask: Task<Void, Never>?
 
     /// The shortcut is being held for a hold-to-dictate (overlay hint «Suelta para pegar»).
@@ -66,6 +69,20 @@ final class DictationManager: ObservableObject {
                 DictationOverlayController.shared.hide()
             }
         }
+    }
+
+    /// Asks whether to save the words that the user has just fixed in another app.
+    func offer(_ terms: [String]) {
+        guard phase == .idle, !isDictating else { return }
+        VocabularySuggestions.noteOffer(of: terms)
+        show(.suggestion(terms), hideAfter: 8)
+    }
+
+    func answer(_ terms: [String], saves: Bool) {
+        guard saves else { return hideOverlay() }
+        VocabularySuggestions.save(terms)
+        statusText = localized("Guardado", "Saved")
+        show(.pasted, hideAfter: 1)
     }
 
     private func hideOverlay() {
@@ -86,6 +103,10 @@ final class DictationManager: ObservableObject {
     private static let hotKeySignature = OSType(0x44494354) // 'DICT'
     private static let dictateID: UInt32 = 1
     private static let cancelID: UInt32 = 2
+    private static let editID: UInt32 = 3
+    private var editHotKeyRef: EventHotKeyRef?
+    /// What the user wants to change with this dictation.
+    private var selection: SelectedText?
 
     /// Saves and registers a new shortcut; false (and the old one back) when it is taken.
     @discardableResult
@@ -110,6 +131,10 @@ final class DictationManager: ObservableObject {
         let id = EventHotKeyID(signature: Self.hotKeySignature, id: Self.dictateID)
         let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
         shortcutConflict = status != noErr
+        if SelectionEditor.isOn, let edit = shortcut.forEditing {
+            RegisterEventHotKey(edit.keyCode, edit.modifiers, EventHotKeyID(signature: Self.hotKeySignature, id: Self.editID),
+                                GetApplicationEventTarget(), 0, &editHotKeyRef)
+        }
         if status != noErr {
             AppLogger.shared.log("Failed to register dictation hotkey: \(status)", level: .error, category: .app)
         } else {
@@ -121,6 +146,10 @@ final class DictationManager: ObservableObject {
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
             self.hotKeyRef = nil
+        }
+        if let editHotKeyRef {
+            UnregisterEventHotKey(editHotKeyRef)
+            self.editHotKeyRef = nil
         }
         unregisterCancelKey()
     }
@@ -162,7 +191,7 @@ final class DictationManager: ObservableObject {
                     if id.id == DictationManager.cancelID {
                         if pressed { manager.cancel() }
                     } else if pressed {
-                        manager.shortcutPressed()
+                        manager.shortcutPressed(edits: id.id == DictationManager.editID)
                     } else {
                         manager.shortcutReleased()
                     }
@@ -191,7 +220,7 @@ final class DictationManager: ObservableObject {
     /// The press that started this dictation (its release decides hold vs tap).
     private var startedByPress = false
 
-    private func shortcutPressed() {
+    private func shortcutPressed(edits: Bool) {
         pressedAt = Date()
         if isDictating {
             // Second press of a tap-started dictation: paste.
@@ -201,7 +230,7 @@ final class DictationManager: ObservableObject {
             cancel()
         } else {
             startedByPress = true
-            Task { await startDictation() }
+            Task { edits ? await startEditing() : await startDictation() }
         }
     }
 
@@ -230,6 +259,45 @@ final class DictationManager: ObservableObject {
         }
     }
 
+    /// The next words are what to do with the text that is selected.
+    private func startEditing() async {
+        guard AXIsProcessTrusted() else { return show(.noAccessibility, hideAfter: 6) }
+        let ai = AIController.shared
+        guard !ai.needsPermission, await ai.readyClient() != nil else {
+            return show(.unavailable(TXL.t("edit.noAI", "Editar por voz necesita una IA. Elígela en Ajustes › IA.")), hideAfter: 4)
+        }
+        guard let selected = await SelectedText.read() else {
+            return show(.unavailable(TXL.t("edit.noSelection", "Selecciona antes el texto que quieres cambiar")), hideAfter: 3)
+        }
+        // Released while the selection was read: nobody would stop it.
+        guard DictationPreferences.activation != .hold || pressedAt != nil else { return }
+        AppleFoundationClient.prepare()
+        await startDictation(editing: selected)
+    }
+
+    private func edit(_ selected: SelectedText, as instruction: String) async {
+        do {
+            guard let client = await AIController.shared.readyClient() else { throw SelectionEditor.Failure.noAnswer }
+            let text = try await SelectionEditor.edit(selected.text, as: instruction, with: client)
+            guard !discardTranscription else { return }
+            lastText = text
+            // In another app it would replace something else.
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == selected.app {
+                await DictationInserter.replaceSelection(with: text)
+                statusText = DictationPreferences.insertion == .copyOnly ? localized("Copiado", "Copied") : TXL.t("edit.done", "Cambiado")
+            } else {
+                DictationInserter.copy(text)
+                statusText = localized("Copiado", "Copied")
+            }
+            show(.pasted, hideAfter: 0.8)
+            AccessibilityAnnouncer.announce(statusText)
+        } catch SelectionEditor.Failure.tooLong {
+            show(.unavailable(TXL.t("edit.tooLong", "El texto seleccionado es demasiado largo")), hideAfter: 4)
+        } catch {
+            show(.unavailable(TXL.t("edit.failed", "La IA no ha contestado. El texto sigue igual.")), hideAfter: 4)
+        }
+    }
+
     /// Menu bar and the overlay button: start, or stop and paste.
     func toggleDictation() {
         if isDictating {
@@ -245,6 +313,7 @@ final class DictationManager: ObservableObject {
     func finish() {
         if isStarting { pendingCancel = true; return }
         guard isDictating else { return }
+        finishedAt = Date()
         Task { await stopAndTranscribe(discard: false) }
     }
 
@@ -264,6 +333,8 @@ final class DictationManager: ObservableObject {
     }
 
     private var discardTranscription = false
+    /// When the user stopped speaking, to log how long the text takes.
+    private var finishedAt = Date()
 
     func copyLastDictation() {
         guard let lastText else { return }
@@ -277,8 +348,9 @@ final class DictationManager: ObservableObject {
     private var previousSource: SystemAudioRecorder.AudioSource?
     private var previousMicrophone: SystemAudioRecorder.AudioDevice??
 
-    private func startDictation() async {
+    private func startDictation(editing selected: SelectedText? = nil) async {
         guard !isDictating, !isStarting else { return }
+        selection = selected
         isStarting = true
         listeningStartedAt = nil
         pendingCancel = false
@@ -325,6 +397,12 @@ final class DictationManager: ObservableObject {
             return
         }
 
+        // If the model is not in memory, it loads while the user speaks.
+        Task(priority: .userInitiated) { await DictationReadiness.shared.prepare(dictationModel) }
+
+        if selected == nil, DictationStyle.current?.instructions != nil { AppleFoundationClient.prepare() }
+
+        DictationCorrectionWatcher.shared.stop()
         show(.arming)
         previousSource = recorder.selectedSource
         recorder.selectedSource = .microphone
@@ -418,26 +496,63 @@ final class DictationManager: ObservableObject {
         defer { unregisterCancelKey() }
 
         do {
-            let settings = DictationPreferences.transcriptionSettings()
+            let style = selection == nil ? DictationStyle.current : nil
+            var settings = DictationPreferences.transcriptionSettings()
+            if style == .verbatim { settings.transcriptStyle = .literal }
+            let audioSeconds = Double(fileSize) / Double(2 * AudioLoader.speechSampleRate)
+            let engine = ModelCatalog.descriptor(id: settings.selectedModelId)?.engine
+            // Cohere needs the language named in very short audio.
+            if engine == .cohere, settings.language == "auto", audioSeconds < 4, let last = DictationPreferences.lastLanguage {
+                settings.language = last
+            }
             let result = try await TranscriptionService.shared.transcribe(
                 file: url,
                 modelId: settings.selectedModelId,
                 settings: settings,
-                preprocessOptions: .default,
-                onProgress: { _, _ in }
+                onProgress: { _ in }
             )
             var text = DictationText.clean(result.plainText, language: settings.language,
-                                           removeFillers: DictationPreferences.removeFillers)
+                                           removeFillers: DictationPreferences.removeFillers && style != .verbatim,
+                                           spokenPunctuation: DictationPreferences.spokenPunctuation)
             if discardTranscription {
                 AppLogger.shared.log("Dictation discarded after transcription", category: .app)
             } else if text.isEmpty {
                 AppLogger.shared.log("Dictation produced empty text", category: .app)
                 statusText = localized("No se ha oído nada", "Nothing was heard")
                 show(.unavailable(statusText), hideAfter: 1.5)
+            } else if let selection {
+                await edit(selection, as: text)
             } else {
+                let cleanedText = text
+                if let style {
+                    text = await style.write(cleanedText, with: style.instructions == nil ? nil : await AIController.shared.readyClient())
+                } else if DictationPreferences.polishWithAI {
+                    text = await DictationPolisher.polish(cleanedText, language: settings.language)
+                }
+                guard !discardTranscription else {
+                    AppLogger.shared.log("Dictation discarded after polishing", category: .app)
+                    return
+                }
                 if DictationPreferences.trailingSpace { text += " " }
                 lastText = text
+                let milliseconds = Int(Date().timeIntervalSince(finishedAt) * 1000)
+                AppLogger.shared.log("Dictation ready in \(milliseconds) ms (\(settings.selectedModelId), \(Int(audioSeconds)) s of audio)", category: .app)
+                if cleanedText.split(separator: " ").count >= 4, let spoken = ParakeetEngine.detectLanguage(of: cleanedText) {
+                    DictationPreferences.lastLanguage = spoken
+                }
                 await DictationInserter.insert(text)
+                if DictationPreferences.insertion != .copyOnly, DictationPreferences.autoSubmit == .off {
+                    DictationCorrectionWatcher.shared.watch(text, language: settings.language)
+                }
+                DictationHistoryStore.shared.add(
+                    DictationEntry(
+                        date: Date(),
+                        text: text,
+                        rawText: cleanedText,
+                        appName: NSWorkspace.shared.frontmostApplication?.localizedName,
+                        language: settings.language
+                    )
+                )
                 UserDefaults.standard.set(true, forKey: "dictation.firstDone")
                 statusText = DictationPreferences.insertion == .copyOnly ? localized("Copiado", "Copied") : localized("Pegado", "Pasted")
                 show(.pasted, hideAfter: 0.6)

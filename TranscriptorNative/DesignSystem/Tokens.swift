@@ -39,20 +39,14 @@ extension NSColor {
 extension TX {
     enum Palette {
         // Raw values (only used to build semantic tokens and the brand mark).
-        static let purpleX = NSColor(txHex: 0x7C5CFF)
-        static let purple300 = NSColor(txHex: 0xB9A9FF)
-        static let purple400 = NSColor(txHex: 0x9A82FF)
-        static let purple600 = NSColor(txHex: 0x6847EF)
-        static let purple600Hover = NSColor(txHex: 0x7452F7)
-        static let purple700 = NSColor(txHex: 0x5A3AD6)
-        static let ink = NSColor(txHex: 0x1A1820)
-        static let paper = NSColor(txHex: 0xEDEBF2)
-        static let window = NSColor(txHex: 0x141319)
-        static let sidebarSolid = NSColor(txHex: 0x100F14)
-        static let surface = NSColor(txHex: 0x1B1A22)
-        static let hud = NSColor(txHex: 0x0E0D12)
-        static let meeting = NSColor(txHex: 0xFF8A3D)
-        static let meetingInk = NSColor(txHex: 0x1A1208)
+        static let orangeX = NSColor(txHex: 0xFF5E00)
+        static let orange300 = NSColor(txHex: 0xFFB07A)
+        static let orange600 = NSColor(txHex: 0xCC4B00)
+        static let ink = NSColor(txHex: 0x1A1A1A)
+        static let paper = NSColor(txHex: 0xECECEC)
+        static let window = NSColor(txHex: 0x1A1A1A)
+        static let surface = NSColor(txHex: 0x212121)
+        static let hud = NSColor(txHex: 0x121212)
     }
 
     enum Colors {
@@ -61,72 +55,66 @@ extension TX {
         }
 
         // Surfaces and lines
-        static let bgWindow = c(0x141319, 0xFFFFFF)
-        static let bgSidebarTint = Color(nsColor: .tx(dark: NSColor(txHex: 0x100F14, alpha: 0.88),
-                                                       light: NSColor(txHex: 0xF1EFF5, alpha: 0.92)))
-        static let bgSidebarSolid = c(0x100F14, 0xF1EFF5)
-        static let bgSurface = c(0x1B1A22, 0xF7F6FA)
-        static let bgElevated = c(0x23212C, 0xFFFFFF)
-        static let bgControl = c(0x2C2A37, 0xE9E7F0)
-        static let bgControlHover = c(0x34313F, 0xE1DEEA)
-        static let bgHover = Color(nsColor: .tx(dark: NSColor(white: 1, alpha: 0.05),
-                                                light: NSColor(white: 0, alpha: 0.04)))
-        static let bgPressed = Color(nsColor: .tx(dark: NSColor(white: 1, alpha: 0.09),
-                                                  light: NSColor(white: 0, alpha: 0.08)))
-        static let separator = c(0x2A2833, 0xE2E0E8)
-        static let border = Color(nsColor: .tx(dark: NSColor(txHex: 0x34313F), light: NSColor(txHex: 0xD6D3DF),
-                                               darkContrast: NSColor(txHex: 0x4A4658),
-                                               lightContrast: NSColor(txHex: 0xB9B5C6)))
-        static let borderStrong = c(0x4A4658, 0xB9B5C6)
+        static let bgWindow = c(0x1A1A1A, 0xFFFFFF)
+        static let bgSidebarTint = Color(nsColor: .tx(dark: NSColor(txHex: 0x161616, alpha: 0.88),
+                                                       light: NSColor(txHex: 0xF0F0F0, alpha: 0.92)))
+        static let bgSidebarSolid = c(0x161616, 0xF0F0F0)
+        static let bgSurface = c(0x212121, 0xF6F6F6)
+        static let bgElevated = c(0x292929, 0xFFFFFF)
+        static let bgControl = c(0x333333, 0xE8E8E8)
+        static let bgControlHover = c(0x3C3C3C, 0xDEDEDE)
+        static let bgHover = overlay(dark: 0.05, light: 0.04)
+        static let bgPressed = overlay(dark: 0.09, light: 0.08)
+        static let separator = c(0x2E2E2E, 0xE2E2E2)
+        static let border = Color(nsColor: .tx(dark: NSColor(txHex: 0x3D3D3D), light: NSColor(txHex: 0xD0D0D0),
+                                               darkContrast: NSColor(txHex: 0x6A6A6A),
+                                               lightContrast: NSColor(txHex: 0x8C8C8C)))
+        /// At least 3:1 on the window: it can be the only outline of something.
+        static let borderStrong = c(0x6A6A6A, 0x8C8C8C)
 
         // Text
-        static let textPrimary = c(0xEDEBF2, 0x1A1820)
-        static let textSecondary = c(0xA9A5B5, 0x5C5868)
-        /// Only on bgWindow or the sidebar (contrast rule in spec 3.1).
-        static let textTertiary = Color(nsColor: .tx(dark: NSColor(txHex: 0x848094), light: NSColor(txHex: 0x6E6A7B),
-                                                     darkContrast: NSColor(txHex: 0xA9A5B5),
-                                                     lightContrast: NSColor(txHex: 0x5C5868)))
-        static let textDisabled = c(0x5A5766, 0xA8A4B4)
-        static let textOnAccent = Color.white
+        static let textPrimary = Color(nsColor: NSColors.textPrimary)
+        static let textSecondary = Color(nsColor: NSColors.textSecondary)
+        /// On the window, a surface or something elevated; never on a control or a selected row.
+        static let textTertiary = Color(nsColor: .tx(dark: NSColor(txHex: 0x939393), light: NSColor(txHex: 0x666666),
+                                                     darkContrast: NSColor(txHex: 0xABABAB),
+                                                     lightContrast: NSColor(txHex: 0x565656)))
+        static let textDisabled = c(0x6B6B6B, 0xA3A3A3)
 
-        // Purple: state, never decoration
-        static let purpleX = Color(nsColor: Palette.purpleX)
-        static let purple300 = Color(nsColor: Palette.purple300)
-        /// Purple text and links: purple.400 on dark, purple.600 on light (spec 3.5).
-        static let accentText = Color(nsColor: .tx(dark: Palette.purple400, light: Palette.purple600))
-        static let purple600 = Color(nsColor: Palette.purple600)
-        static let purple600Hover = Color(nsColor: Palette.purple600Hover)
-        static let purple700 = Color(nsColor: Palette.purple700)
-        static let selectionRow = Color(nsColor: .tx(dark: Palette.purpleX.withAlphaComponent(0.22),
-                                                     light: Palette.purpleX.withAlphaComponent(0.16),
-                                                     darkContrast: Palette.purpleX.withAlphaComponent(0.32),
-                                                     lightContrast: Palette.purpleX.withAlphaComponent(0.28)))
-        static let selectionRowInactive = Color(nsColor: .tx(dark: NSColor(white: 1, alpha: 0.08),
-                                                             light: NSColor(white: 0, alpha: 0.06)))
-        static let selectionText = Color(nsColor: Palette.purpleX.withAlphaComponent(0.40))
-        static let wordActive = Color(nsColor: .tx(dark: Palette.purpleX.withAlphaComponent(0.34),
-                                                   light: Palette.purpleX.withAlphaComponent(0.20)))
+        // Orange: the main button, what plays, what advances, the audio level and the focus. Nothing else.
+        static let accentFill = Color(nsColor: Palette.orangeX)
+        static let accentFillHover = Color(nsColor: NSColor(txHex: 0xFF7421))
+        static let accentFillPressed = Color(nsColor: NSColor(txHex: 0xE65500))
+        static let inkOnAccent = Color(nsColor: NSColor(txHex: 0x1A0D04))
+        /// The time of the segment that plays.
+        static let accentText = Color(nsColor: NSColors.accentText)
+
+        static let selectionRow = Color(nsColor: .tx(dark: NSColor(white: 1, alpha: 0.10), light: NSColor(white: 0, alpha: 0.10),
+                                                     darkContrast: NSColor(white: 1, alpha: 0.20),
+                                                     lightContrast: NSColor(white: 0, alpha: 0.18)))
+        static let selectionRowInactive = overlay(dark: 0.06, light: 0.05)
 
         // Semantic
         static let success = c(0x3FCF8E, 0x12875A)
         static let warning = c(0xF2B441, 0x9A6400)
-        static let error = c(0xFF5D6C, 0xC62F3E)
-        static let info = c(0x5AB0FF, 0x1F6FC4)
-        static let record = c(0xFF4D5E, 0xD92B3D)
-        static let meeting = c(0xFF8A3D, 0xC25A12)
-        static let searchMatch = c(0xF2B441, 0x9A6400)
+        static let error = c(0xFF4D5E, 0xD92B3D)
+        static let record = error
+        static let searchMatch = warning
+
+        private static func overlay(dark: CGFloat, light: CGFloat) -> Color {
+            Color(nsColor: .tx(dark: NSColor(white: 1, alpha: dark), light: NSColor(white: 0, alpha: light)))
+        }
     }
 }
 
 extension TX {
     /// AppKit versions of the tokens used by AppKit-drawn views (dynamic per appearance).
     enum NSColors {
-        static let textPrimary = NSColor.tx(dark: NSColor(txHex: 0xEDEBF2), light: NSColor(txHex: 0x1A1820))
-        static let textSecondary = NSColor.tx(dark: NSColor(txHex: 0xA9A5B5), light: NSColor(txHex: 0x5C5868))
-        static let accentText = NSColor.tx(dark: Palette.purple400, light: Palette.purple600)
-        static let wordActive = NSColor.tx(dark: Palette.purpleX.withAlphaComponent(0.34), light: Palette.purpleX.withAlphaComponent(0.20))
+        static let textPrimary = NSColor.tx(dark: Palette.paper, light: Palette.ink)
+        static let textSecondary = NSColor.tx(dark: NSColor(txHex: 0xABABAB), light: NSColor(txHex: 0x565656))
+        static let accentText = NSColor.tx(dark: NSColor(txHex: 0xFF8533), light: NSColor(txHex: 0xB84300))
+        static let wordActive = NSColor.tx(dark: Palette.orangeX.withAlphaComponent(0.34), light: Palette.orangeX.withAlphaComponent(0.20))
         static let searchMatch = NSColor.tx(dark: NSColor(txHex: 0xF2B441), light: NSColor(txHex: 0x9A6400))
-        static let selectionText = Palette.purpleX.withAlphaComponent(0.40)
     }
 }
 
@@ -138,11 +126,10 @@ enum SpeakerShapeKind: CaseIterable {
 
 extension TX {
     enum Speakers {
-        /// Dark values from spec 3.1; on light surfaces the hue is darkened so name labels keep
-        /// ≥ 4.5:1 (same rule the spec applies to semantic colours in 3.5).
+        /// Far from the orange of the interface and from each other; the shape tells them apart too.
         static let colors: [Color] = [
-            (0x9A82FF, 0x6847EF), (0x4FC3D9, 0x0E7287), (0xF2B441, 0x8A5A00),
-            (0xFF7AA8, 0xB8235A), (0x7BD88F, 0x1D7A37), (0xD9A87C, 0x81552C)
+            (0x6BA6FF, 0x1F62C4), (0x5CCFA0, 0x16754E), (0xF58BC0, 0xB02A72),
+            (0x4FC3D9, 0x0E7287), (0xB9A7F5, 0x6A4FC0), (0xC3CC62, 0x656C10)
         ].map { pair in Color(nsColor: .tx(dark: NSColor(txHex: UInt32(pair.0)), light: NSColor(txHex: UInt32(pair.1)))) }
         static func color(_ index: Int) -> Color { colors[((index % 6) + 6) % 6] }
         static func shape(_ index: Int) -> SpeakerShapeKind { SpeakerShapeKind.allCases[((index % 6) + 6) % 6] }
@@ -154,7 +141,7 @@ extension TX {
 // MARK: Typography
 
 extension TX {
-    struct TextStyle {
+    struct TextStyle: Equatable {
         let size: CGFloat
         let lineHeight: CGFloat
         let weight: Font.Weight
@@ -165,6 +152,18 @@ extension TX {
         var font: Font {
             let f = Font.system(size: size, weight: weight, design: design)
             return tabular ? f.monospacedDigit() : f
+        }
+        /// About 75–80 characters per line.
+        var readingWidth: CGFloat { size * 36 }
+        /// The text with its times and margins: a job and its document use the same, so nothing jumps when it ends.
+        func columnWidth(withTimes: Bool = true) -> CGFloat {
+            readingWidth + (withTimes ? Size.timestampGutter : 0) + Size.segmentMargin + 2 * Space.s32
+        }
+        /// The same style with digits of equal width.
+        var digits: TextStyle {
+            var style = self
+            style.tabular = true
+            return style
         }
         /// SwiftUI adds `lineSpacing` on top of the font's natural line height.
         var lineSpacing: CGFloat {
@@ -179,15 +178,20 @@ extension TX {
         static let documentTitle = TextStyle(size: 20, lineHeight: 26, weight: .semibold)
         static let sectionTitle = TextStyle(size: 15, lineHeight: 20, weight: .semibold)
         static let transcript = TextStyle(size: 15, lineHeight: 24, weight: .regular)
-        static let speaker = TextStyle(size: 12, lineHeight: 16, weight: .semibold, tracking: 0.4)
         static let ui = TextStyle(size: 13, lineHeight: 18, weight: .regular)
         static let uiMedium = TextStyle(size: 13, lineHeight: 18, weight: .medium)
         static let uiSemibold = TextStyle(size: 13, lineHeight: 18, weight: .semibold)
         static let secondary = TextStyle(size: 12, lineHeight: 16, weight: .regular)
-        static let meta = TextStyle(size: 11, lineHeight: 14, weight: .medium, tracking: 0.2, tabular: true)
+        static let secondaryMedium = TextStyle(size: 12, lineHeight: 16, weight: .medium)
+        static let meta = TextStyle(size: 11, lineHeight: 14, weight: .medium, tabular: true)
         static let timestamp = TextStyle(size: 11, lineHeight: 14, weight: .medium, design: .monospaced, tabular: true)
         static let technical = TextStyle(size: 12, lineHeight: 16, weight: .regular, design: .monospaced)
         static let caption = TextStyle(size: 22, lineHeight: 28, weight: .semibold)
+        static let playerTime = TextStyle(size: 13, lineHeight: 18, weight: .regular, design: .monospaced, tabular: true)
+        /// Elapsed time of a recording.
+        static let clock = TextStyle(size: 15, lineHeight: 20, weight: .medium, design: .monospaced, tabular: true)
+        static let icon = TextStyle(size: 15, lineHeight: 20, weight: .regular)
+        static let emptyIcon = TextStyle(size: 40, lineHeight: 48, weight: .regular)
     }
 
     /// Transcript size setting (Ajustes › Comportamiento, spec 3.2).
@@ -210,6 +214,10 @@ extension View {
         self.font(style.font)
             .tracking(style.tracking)
             .lineSpacing(style.lineSpacing)
+    }
+
+    func font(_ style: TX.TextStyle) -> some View {
+        self.font(style.font)
     }
 }
 
@@ -245,9 +253,11 @@ extension TX {
         static let historyRowSearch: CGFloat = 72
         static let queueRow: CGFloat = 56
         static let settingsRow: CGFloat = 36
-        static let readingColumn: CGFloat = 680
-        static let timestampGutter: CGFloat = 88
+        static let timestampGutter: CGFloat = 72
+        /// Star and menu of a segment, at the right of the text.
+        static let segmentMargin: CGFloat = 60
         static let toolbar: CGFloat = 52
+        static let compactBar: CGFloat = 44
         static let playerBar: CGFloat = 56
         static let playerBarCompact: CGFloat = 44
         static let sidebar: CGFloat = 260
@@ -258,6 +268,7 @@ extension TX {
         static let inspectorMax: CGFloat = 400
         static let workspaceMin: CGFloat = 480
         static let inspectorCollapseWidth: CGFloat = 1040
+        static let narrowWorkArea: CGFloat = 640
     }
 
     enum Window {
@@ -271,45 +282,24 @@ extension TX {
 
 extension TX {
     enum Motion {
-        /// cubic-bezier(0.2, 0.8, 0.2, 1): entrances and the inspector.
-        static func enter(_ duration: Double) -> Animation { .timingCurve(0.2, 0.8, 0.2, 1, duration: duration) }
-        /// cubic-bezier(0.4, 0, 0.2, 1): elements travelling to another place.
-        static func travel(_ duration: Double) -> Animation { .timingCurve(0.4, 0, 0.2, 1, duration: duration) }
-        /// cubic-bezier(0.3, 0, 0.1, 1): strokes being drawn.
-        static func draw(_ duration: Double) -> Animation { .timingCurve(0.3, 0, 0.1, 1, duration: duration) }
-        /// cubic-bezier(0.4, 0, 1, 1): exits.
-        static func exit(_ duration: Double) -> Animation { .timingCurve(0.4, 0, 1, 1, duration: duration) }
+        /// What enters, and what leaves in less time.
+        static func enter(_ duration: Double) -> Animation { .timingCurve(0.23, 1, 0.32, 1, duration: duration) }
+        /// What goes to another place.
+        static func move(_ duration: Double) -> Animation { .timingCurve(0.77, 0, 0.175, 1, duration: duration) }
         static let hover = Animation.linear(duration: 0.08)
-        static let release = Animation.easeOut(duration: 0.12)
-        static let fade = Animation.easeOut(duration: 0.12)
-        static let inspector = enter(0.24)
-        static let liveSegment = Animation.easeOut(duration: 0.18)
-        static let wordActive = Animation.linear(duration: 0.08)
-        static let followPlayback = Animation.easeInOut(duration: 0.24)
-        /// Option tiles switching on or off.
-        static let tileToggle = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.18)
-        static let banner = Animation.easeOut(duration: 0.22)
-        static let bannerClose = Animation.easeOut(duration: 0.16)
-        static let toast = Animation.easeOut(duration: 0.2)
-        static let jobCompleted = Animation.easeInOut(duration: 0.24)
-        static let chipsToQueue = travel(0.28)
+        static let release = enter(0.12)
+        static let fade = enter(0.12)
+        static let liveSegment = enter(0.18)
+        static let followPlayback = move(0.24)
+        static let dropTarget = enter(0.15)
+        static let banner = enter(0.22)
+        static let bannerClose = enter(0.12)
+        static let toast = enter(0.2)
+        static let jobCompleted = move(0.24)
 
         /// Returns `animation` unless Reduce Motion asks for `reduced` (default: none).
         static func respecting(_ reduceMotion: Bool, _ animation: Animation, reduced: Animation? = nil) -> Animation? {
             reduceMotion ? reduced : animation
         }
-    }
-}
-
-// MARK: Shadow (only popovers and floating panels)
-
-extension View {
-    func txFloatingShadow(cornerRadius: CGFloat) -> some View {
-        self
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.45), radius: 12, x: 0, y: 8)
     }
 }

@@ -39,7 +39,7 @@ struct TrashView: View {
                 .foregroundStyle(TX.Colors.textPrimary)
             HStack(spacing: 4) {
                 Text(TXL.f("trash.retention", "Se eliminan definitivamente a los %d días.", retention))
-                    .font(.system(size: 13))
+                    .font(TX.Typography.ui)
                     .foregroundStyle(TX.Colors.textSecondary)
                 Button(TXL.t("trash.changeRetention", "Cambiar en Ajustes › Comportamiento")) {
                     SettingsNavigator.open(.behavior)
@@ -137,10 +137,10 @@ private struct TrashRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "doc.text").font(.system(size: 13)).foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
+            Image(systemName: "doc.text").font(TX.Typography.ui).foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(TX.Typography.uiMedium)
                     .foregroundStyle(TX.Colors.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
@@ -150,7 +150,7 @@ private struct TrashRow: View {
                     Text(TXL.n("trash.daysLeft", "Queda %d día", "Quedan %d días", item.daysLeft))
                         .foregroundStyle(item.daysLeft <= 3 ? TX.Colors.warning : TX.Colors.textSecondary)
                 }
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(TX.Typography.meta)
             }
             Spacer()
             if hovering || isSelected {

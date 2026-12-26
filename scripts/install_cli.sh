@@ -1,7 +1,13 @@
 #!/bin/bash
+# Builds `tx` in Release and installs it in ~/.local/bin.
 set -euo pipefail
-BIN="$(ls -d ~/Library/Developer/Xcode/DerivedData/TranscriptorNative-*/Build/Products/Debug/tx | head -1)"
-if [ -z "$BIN" ]; then echo "Build the 'tx' scheme in Xcode first."; exit 1; fi
-mkdir -p "$HOME/.local/bin"
-ln -sf "$BIN" "$HOME/.local/bin/tx"
-echo "Installed: $(command -v tx)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DERIVED="$ROOT/DerivedData-CLI"
+DEST="$HOME/.local/bin"
+
+xcodebuild -project "$ROOT/TranscriptorNative.xcodeproj" -scheme tx -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath "$DERIVED" -quiet build
+mkdir -p "$DEST"
+rm -f "$DEST/tx"
+install -m 755 "$DERIVED/Build/Products/Release/tx" "$DEST/tx"
+echo "Installed: $DEST/tx"

@@ -10,6 +10,8 @@ final class WatchedFoldersManager: ObservableObject {
     private let autoExportKey = "watchedFolderAutoExport"
     private var sourceMap: [URL: DispatchSourceFileSystemObject] = [:]
     private var knownFiles: Set<String> = []
+    private var tracker = FileStabilityTracker(requiredStableInterval: 2.0)
+    private var stabilityTimer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "tx.watchedfolders")
 
     private init() {
@@ -64,27 +66,69 @@ final class WatchedFoldersManager: ObservableObject {
     /// Registers files already present in the folder so only NEW arrivals are enqueued.
     private func seed(_ dir: URL) {
         let contents = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        for file in contents where FileInputService.isSupported(file) {
+        for file in contents where !FileStabilityTracker.isIgnoredName(file.lastPathComponent) && FileInputService.isSupported(file) {
             knownFiles.insert(file.path)
         }
     }
 
     private func scan(_ dir: URL) {
         let contents = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        for file in contents where FileInputService.isSupported(file) {
+        for file in contents where !FileStabilityTracker.isIgnoredName(file.lastPathComponent) && FileInputService.isSupported(file) {
             let path = file.path
-            if !knownFiles.contains(path) {
-                knownFiles.insert(path)
-                if FileManager.default.fileExists(atPath: path) {
+            if !knownFiles.contains(path) && !tracker.isPending(path) {
+                let attrs = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
+                let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                let modDate = (attrs[.modificationDate] as? Date) ?? Date()
+                _ = tracker.observe(path: path, size: size, modified: modDate, now: Date())
+            }
+        }
+        ensureStabilityTimerRunning()
+    }
+
+    private func ensureStabilityTimerRunning() {
+        guard stabilityTimer == nil, !tracker.pendingPaths.isEmpty else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1.0, repeating: 1.0)
+        timer.setEventHandler { [weak self] in
+            self?.checkStability()
+        }
+        timer.resume()
+        stabilityTimer = timer
+    }
+
+    private func checkStability() {
+        for path in tracker.pendingPaths {
+            guard FileManager.default.fileExists(atPath: path) else {
+                tracker.forget(path)
+                continue
+            }
+
+            let attrs = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            let modDate = (attrs[.modificationDate] as? Date) ?? Date()
+            let ready = tracker.observe(path: path, size: size, modified: modDate, now: Date())
+
+            if ready {
+                let url = URL(fileURLWithPath: path)
+                if let handle = try? FileHandle(forReadingFrom: url) {
+                    try? handle.close()
+                    knownFiles.insert(path)
                     DispatchQueue.main.async {
                         JobManager.shared.enqueue(
-                            fileURL: file,
-                            fileName: file.lastPathComponent,
+                            fileURL: url,
+                            fileName: url.lastPathComponent,
                             settings: TranscriptionSettings.default
                         )
                     }
+                } else {
+                    _ = tracker.observe(path: path, size: size, modified: modDate, now: Date())
                 }
             }
+        }
+
+        if tracker.pendingPaths.isEmpty {
+            stabilityTimer?.cancel()
+            stabilityTimer = nil
         }
     }
 }

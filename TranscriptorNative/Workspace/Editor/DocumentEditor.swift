@@ -1,6 +1,20 @@
 import SwiftUI
 import Combine
 
+/// The segment that sounds. Apart from the editor, so that the document is not redrawn when it changes.
+@MainActor
+final class PlayingSegment: ObservableObject {
+    @Published fileprivate(set) var id: UUID?
+}
+
+/// The word that sounds, inside its segment. Only the text of the row that sounds follows it.
+@MainActor
+final class ActiveWord: ObservableObject {
+    /// For the rows that do not sound.
+    static let none = ActiveWord()
+    @Published var index: Int?
+}
+
 /// State and operations of the open document (spec 7). One instance per open document,
 /// owned by `DocumentSession`; views never create services or reload the document.
 @MainActor
@@ -25,8 +39,18 @@ final class DocumentEditor: ObservableObject {
     @Published private(set) var document: Transcription
     /// Non-deleted segments in order (the editor never shows soft-deleted ones).
     @Published private(set) var visible: [TranscriptionSegment] = []
+    /// `visible` as the list shows it.
+    private(set) var rows: [Row] = []
+    private var positions: [UUID: Int] = [:]
+    private var cachedParagraphs: [Bool: [TextParagraph]] = [:]
+    /// Who talks and when, for the player.
+    private(set) var turnRuns: [TurnRun] = []
+    private(set) var turnMarks = TurnMapMarks()
+    private(set) var speakerStats: [Int: SpeakerStats] = [:]
     @Published private(set) var mode: Mode = .reading
     @Published var selection: Set<UUID> = []
+    /// Only for what is chosen with the keyboard or a menu: a click needs no box.
+    @Published private(set) var showsSelection = false
     @Published private(set) var anchor: UUID? {
         // A new anchor starts a new ⇧↑/⇧↓ extension.
         didSet { lastExtended = nil }
@@ -38,10 +62,14 @@ final class DocumentEditor: ObservableObject {
         didSet { if find?.query != oldValue?.query || find?.caseSensitive != oldValue?.caseSensitive || find?.wholeWord != oldValue?.wholeWord { recomputeMatches() } }
     }
     @Published private(set) var matches: [EditorOperations.Match] = []
+    private(set) var matchesBySegment: [UUID: [EditorOperations.Match]] = [:]
     /// Follow playback (on by default). Suspended when the user navigates (spec 7.7).
     @Published var followPlayback = true
-    @Published private(set) var playingSegmentId: UUID?
-    @Published private(set) var activeWordIndex: Int?
+    let playing = PlayingSegment()
+    let activeWord = ActiveWord()
+    var playingSegmentId: UUID? { playing.id }
+    /// The words of the segment that sounds, if they still match its text.
+    private var trackedWords: (segment: UUID, words: [TranscriptionSegment.WordTimestamp])?
     /// Segments whose start was estimated after a split without word timestamps («≈»).
     @Published private(set) var estimatedStarts: Set<UUID> = []
     /// Segments whose last save failed (error icon in the margin).
@@ -51,6 +79,24 @@ final class DocumentEditor: ObservableObject {
     /// Scroll requests for the view (segment id + anchor).
     @Published var scrollRequest: ScrollRequest?
     @Published private(set) var selectedSpeaker: Int?
+    @Published private(set) var isListeningToVoices = false
+    /// The other version (clean or literal) is being transcribed.
+    @Published private(set) var isTranscribingAlternate = false
+
+    struct Row: Identifiable, Equatable {
+        let segment: TranscriptionSegment
+        let isFirst: Bool
+        /// Someone else starts to speak.
+        let startsTurn: Bool
+        var id: UUID { segment.id }
+    }
+
+    struct SpeakerStats: Equatable {
+        var segments = 0
+        var seconds: TimeInterval = 0
+        /// Part of all the time with someone talking.
+        var share = 0.0
+    }
 
     struct ScrollRequest: Equatable {
         let id: UUID
@@ -70,14 +116,12 @@ final class DocumentEditor: ObservableObject {
     var hasSegments: Bool { !(document.segments ?? []).isEmpty }
     var hasWordTimestamps: Bool { (document.segments ?? []).contains { $0.words?.isEmpty == false } }
 
-    var speakers: [Int] {
-        Array(Set((document.segments ?? []).filter { !$0.isDeleted }.compactMap(\.speaker))).sorted()
-    }
+    var speakers: [Int] { speakerStats.keys.sorted() }
 
     init(document: Transcription) {
         self.document = document
         rebuildVisible()
-        playback.$currentTime
+        playback.clock.$time
             .removeDuplicates()
             .sink { [weak self] in self?.trackPlayback(at: $0) }
             .store(in: &cancellables)
@@ -85,8 +129,8 @@ final class DocumentEditor: ObservableObject {
 
     // MARK: Lookups
 
-    func segment(_ id: UUID) -> TranscriptionSegment? { visible.first { $0.id == id } }
-    func index(of id: UUID) -> Int? { visible.firstIndex { $0.id == id } }
+    func segment(_ id: UUID) -> TranscriptionSegment? { index(of: id).map { visible[$0] } }
+    func index(of id: UUID) -> Int? { positions[id] }
 
     func speakerName(_ index: Int) -> String {
         if let name = document.speakerNames?["\(index)"], !name.isEmpty { return name }
@@ -94,7 +138,7 @@ final class DocumentEditor: ObservableObject {
     }
 
     func segmentCount(for speaker: Int) -> Int {
-        visible.filter { $0.speaker == speaker }.count
+        speakerStats[speaker]?.segments ?? 0
     }
 
     var hasUnnamedSpeakers: Bool {
@@ -103,13 +147,81 @@ final class DocumentEditor: ObservableObject {
 
     private func rebuildVisible() {
         let all = (document.segments ?? []).filter { !$0.isDeleted }
-        visible = favoritesOnly ? all.filter(\.isFavorite) : all
+        let shown = favoritesOnly ? all.filter(\.isFavorite) : all
+        rows = shown.enumerated().map { index, segment in
+            Row(segment: segment, isFirst: index == 0,
+                startsTurn: segment.speaker != nil && (index == 0 || segment.speaker != shown[index - 1].speaker))
+        }
+        positions = Dictionary(shown.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        trackedWords = nil
+        cachedParagraphs = [:]
+        turnRuns = TurnRunBuilder.runs(from: all)
+        turnMarks.gaps = (document.unheardSpans ?? []).map { $0.start...max($0.start, $0.end) }
+        turnMarks.favorites = all.filter(\.isFavorite).map(\.startTime)
+        speakerStats = Self.stats(of: all)
+        hasDoubtfulWords = shown.contains { !DoubtfulWords.indices(in: $0).isEmpty }
+        visible = shown
         recomputeMatches()
+    }
+
+    /// The text without times: one paragraph, or one for each turn when there are speakers.
+    func paragraphs(isSplit: Bool) -> [TextParagraph] {
+        if let cached = cachedParagraphs[isSplit] { return cached }
+        let breaks = isSplit ? ParagraphBreaks.breakIDs(for: visible, language: document.language) : []
+        var groups: [[TranscriptionSegment]] = []
+        for row in rows {
+            if row.isFirst || row.startsTurn || breaks.contains(row.id) { groups.append([]) }
+            groups[groups.count - 1].append(row.segment)
+        }
+        var speaker: Int?
+        let paragraphs = groups.map { segments in
+            defer { speaker = segments[0].speaker }
+            return TextParagraph(segments: segments, showsSpeaker: segments[0].speaker != nil && segments[0].speaker != speaker)
+        }
+        cachedParagraphs[isSplit] = paragraphs
+        return paragraphs
+    }
+
+    /// The whole text, as it is shown.
+    func textToCopy(_ display: TranslationDisplay = .original) -> String {
+        let defaults = UserDefaults.standard
+        var language: String?
+        if case .translated(let code) = display { language = code }
+        guard hasSegments else { return language.flatMap { document.fullTextTranslations?[$0] } ?? document.text }
+        func text(_ segment: TranscriptionSegment) -> String {
+            if case .bilingual(let code) = display, let translation = segment.translations?[code], !translation.isEmpty {
+                return segment.text + "\n" + translation
+            }
+            return language.flatMap { segment.translations?[$0] } ?? segment.text
+        }
+        guard DocumentFormat.showsTimes(defaults) else {
+            return paragraphs(isSplit: defaults.bool(forKey: DocumentFormat.splitKey)).map { paragraph in
+                let name = paragraph.showsSpeaker ? paragraph.speaker.map { speakerName($0) + ": " } ?? "" : ""
+                return name + TextParagraph(segments: paragraph.segments, showsSpeaker: false, text: text).text
+            }.joined(separator: "\n\n")
+        }
+        return rows.map { row in
+            let name = row.startsTurn ? row.segment.speaker.map { (row.isFirst ? "" : "\n") + speakerName($0) + "\n" } ?? "" : ""
+            return name + "[" + TXFormat.timestamp(row.segment.startTime, documentDuration: documentDuration) + "] " + text(row.segment)
+        }.joined(separator: "\n")
+    }
+
+    private static func stats(of segments: [TranscriptionSegment]) -> [Int: SpeakerStats] {
+        var stats: [Int: SpeakerStats] = [:]
+        for segment in segments {
+            guard let speaker = segment.speaker else { continue }
+            stats[speaker, default: SpeakerStats()].segments += 1
+            stats[speaker]?.seconds += max(0, segment.endTime - segment.startTime)
+        }
+        let total = stats.values.reduce(0) { $0 + $1.seconds }
+        guard total > 0 else { return stats }
+        return stats.mapValues { SpeakerStats(segments: $0.segments, seconds: $0.seconds, share: $0.seconds / total) }
     }
 
     // MARK: Selection and navigation (Reading mode)
 
-    func select(_ id: UUID, extend: Bool = false, toggle: Bool = false) {
+    func select(_ id: UUID, extend: Bool = false, toggle: Bool = false, isShown: Bool = true) {
+        showsSelection = isShown
         if toggle {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
             anchor = id
@@ -165,7 +277,7 @@ final class DocumentEditor: ObservableObject {
 
     /// Click on a word in Reading mode: selects the segment and moves the audio there.
     func clicked(segment id: UUID, wordIndex: Int?) {
-        select(id)
+        select(id, isShown: false)
         guard let seg = segment(id) else { return }
         if let wordIndex, let words = seg.words, wordIndex < words.count, EditorOperations.wordsMatch(words, text: seg.text) {
             playback.seek(to: words[wordIndex].start)
@@ -181,6 +293,32 @@ final class DocumentEditor: ObservableObject {
         followPlayback = true
     }
 
+    /// Click on the map of the player: the text goes there too, unless the reader is somewhere else.
+    func seek(to time: TimeInterval) {
+        if let gap = turnMarks.gaps.first(where: { $0.contains(time) }) { return goToGap(gap) }
+        playback.seek(to: time)
+        guard followPlayback, let index = EditorOperations.segmentIndex(at: time, in: visible) else { return }
+        scrollRequest = ScrollRequest(id: visible[index].id, anchor: UnitPoint(x: 0.5, y: 0.35), animated: false)
+    }
+
+    /// Plays from the speech without text, and shows the segment that comes after it.
+    func goToGap(_ gap: ClosedRange<TimeInterval>) {
+        playback.seek(to: gap.lowerBound)
+        guard let next = visible.first(where: { $0.startTime >= gap.upperBound - 0.5 }) ?? visible.last else { return }
+        scrollRequest = ScrollRequest(id: next.id, anchor: .center, animated: true)
+    }
+
+    func turnLabel(at time: TimeInterval) -> TurnMapLabel? {
+        let clock = TXFormat.timestamp(time, documentDuration: documentDuration)
+        if turnMarks.gaps.contains(where: { $0.contains(time) }) {
+            return TurnMapLabel(time: clock, speaker: nil, name: nil, text: TXL.t("player.gap", "Voz sin transcribir"))
+        }
+        guard let index = EditorOperations.segmentIndex(at: time, in: visible) else { return nil }
+        let segment = visible[index]
+        return TurnMapLabel(time: clock, speaker: segment.speaker, name: segment.speaker.map(speakerName),
+                            text: segment.text.split(separator: " ").prefix(8).joined(separator: " "))
+    }
+
     func nextFavorite(_ forward: Bool) {
         let favorites = visible.filter(\.isFavorite)
         guard !favorites.isEmpty else { return }
@@ -191,6 +329,19 @@ final class DocumentEditor: ObservableObject {
         select(target.id)
         scrollRequest = ScrollRequest(id: target.id, anchor: .center, animated: false)
     }
+
+    /// Selects the next segment with doubtful words and moves the audio there.
+    func nextDoubtful() {
+        let current = primarySelection.flatMap { index(of: $0) } ?? -1
+        let order = Array(visible[(current + 1)...]) + Array(visible[..<(current + 1)])
+        guard let target = order.first(where: { !DoubtfulWords.indices(in: $0).isEmpty }),
+              let word = DoubtfulWords.indices(in: target).first else { return }
+        select(target.id)
+        playback.seek(to: target.words?[word].start ?? target.startTime)
+        scrollRequest = ScrollRequest(id: target.id, anchor: .center, animated: false)
+    }
+
+    private(set) var hasDoubtfulWords = false
 
     func jumpToSpeaker(_ speaker: Int, forward: Bool) {
         selectedSpeaker = speaker
@@ -212,6 +363,7 @@ final class DocumentEditor: ObservableObject {
         guard segment(id) != nil else { return }
         if let current = editingId, current != id { return }
         selection = [id]
+        showsSelection = false
         anchor = id
         mode = .editing(id)
     }
@@ -228,6 +380,7 @@ final class DocumentEditor: ObservableObject {
         mutate(actionName: TXL.t("undo.editText", "Editar texto")) { doc in
             doc.segments![idx] = updated
         }
+        VocabularySuggestions.offer(VocabularySuggestions.terms(from: old.text, to: updated.text, language: document.language))
         return true
     }
 
@@ -353,14 +506,18 @@ final class DocumentEditor: ObservableObject {
             var names = doc.speakerNames ?? [:]
             if trimmed.isEmpty { names.removeValue(forKey: "\(index)") } else { names["\(index)"] = trimmed }
             doc.speakerNames = names.isEmpty ? nil : names
+            doc.suggestedNames?["\(index)"] = nil
         }
+        VocabularySuggestions.offer(VocabularySuggestions.terms(named: trimmed))
     }
 
     func mergeSpeaker(_ from: Int, into target: Int) {
         mutate(actionName: TXL.t("undo.mergeSpeaker", "Fusionar hablantes")) { doc in
+            let suggested = EditorOperations.mergeSpeaker(from, into: target, segments: doc.segments ?? [], names: doc.suggestedNames ?? [:]).1
             let (segs, names) = EditorOperations.mergeSpeaker(from, into: target, segments: doc.segments ?? [], names: doc.speakerNames ?? [:])
             doc.segments = segs
             doc.speakerNames = names.isEmpty ? nil : names
+            doc.suggestedNames = suggested.isEmpty ? nil : suggested
         }
         if selectedSpeaker == from { selectedSpeaker = nil }
     }
@@ -370,6 +527,76 @@ final class DocumentEditor: ObservableObject {
         mutate(actionName: TXL.t("undo.restoreSpeakers", "Restaurar etiquetas")) { doc in
             doc.speakerNames = nil
         }
+    }
+
+    // MARK: Known voices
+
+    /// Names of voices that the user knows, for the speakers that still have none.
+    var suggestedNames: [Int: String] {
+        var names: [Int: String] = [:]
+        for speaker in speakers where (document.speakerNames?["\(speaker)"] ?? "").isEmpty {
+            names[speaker] = document.suggestedNames?["\(speaker)"]
+        }
+        return names
+    }
+
+    func acceptSuggestedNames(of speakers: [Int]) {
+        let accepted = suggestedNames.filter { speakers.contains($0.key) }
+        guard !accepted.isEmpty else { return }
+        mutate(actionName: TXL.t("undo.renameSpeaker", "Renombrar hablante")) { doc in
+            for (speaker, name) in accepted {
+                doc.speakerNames = (doc.speakerNames ?? [:]).merging(["\(speaker)": name]) { $1 }
+                doc.suggestedNames?["\(speaker)"] = nil
+            }
+        }
+    }
+
+    /// It is not that person: nothing is learnt.
+    func rejectSuggestedNames(of speakers: [Int]) {
+        for speaker in speakers { document.suggestedNames?["\(speaker)"] = nil }
+        save()
+    }
+
+    /// For the documents from before knowing the voices.
+    func lookForKnownVoices() {
+        guard !isListeningToVoices else { return }
+        isListeningToVoices = true
+        Task {
+            defer { isListeningToVoices = false }
+            let names = await KnownVoices.shared.names(for: document, audio: document.sourceURL)
+            guard let names else {
+                WorkspaceState.shared.showToast(ToastItem(icon: .info, text: TXL.t("voices.none", "Ninguna voz suena como las que conoces")))
+                return
+            }
+            document.suggestedNames = names
+            save()
+        }
+    }
+
+    /// For the names from before turning this on.
+    func learnVoices() {
+        guard !isListeningToVoices else { return }
+        isListeningToVoices = true
+        Task {
+            defer { isListeningToVoices = false }
+            await KnownVoices.shared.learn(document)
+            let saved = KnownVoices.shared.savedSpeakers(of: document)
+            let missing = KnownVoices.names(in: document).filter { !saved.contains($0.key) }.sorted { $0.key < $1.key }.map(\.value)
+            WorkspaceState.shared.showToast(missing.isEmpty
+                ? ToastItem(icon: .success, text: TXL.n("voices.saved", "%d voz guardada", "%d voces guardadas", saved.count))
+                : ToastItem(icon: .info, text: TXL.f(
+                    "voices.tooLittle", "No hay bastante voz clara de %@", missing.formatted(.list(type: .and).locale(TXL.locale))), duration: 8))
+        }
+    }
+
+    var canLookForKnownVoices: Bool {
+        KnownVoices.isOn && !KnownVoices.shared.people.isEmpty && hasUnnamedSpeakers && suggestedNames.isEmpty && hasAudio
+    }
+
+    var canLearnVoices: Bool { hasAudio && KnownVoices.shared.canLearn(document) }
+
+    private var hasAudio: Bool {
+        document.sourceURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 
     // MARK: Title and AI metadata
@@ -391,12 +618,54 @@ final class DocumentEditor: ObservableObject {
         save()
     }
 
+    func storeNotes(_ notes: MeetingNotes) {
+        document.meetingNotes = notes
+        save()
+    }
+
+    func setOwnNotes(_ text: String) {
+        document.ownNotes = text.isEmpty ? nil : text
+        save()
+    }
+
+    /// Takes the reader and the player to a moment.
+    func show(time: TimeInterval) {
+        goToGap(time...time)
+    }
+
     /// «Restaurar texto original» (kept from the previous editor).
     func restoreOriginalText(_ id: UUID) {
         guard let idx = documentIndex(of: id), let original = document.segments![idx].originalText,
               original != document.segments![idx].text else { return }
         mutate(actionName: TXL.t("undo.restoreOriginal", "Restaurar texto original")) { doc in
             doc.segments![idx] = EditorOperations.applyTextEdit(doc.segments![idx], newText: original)
+        }
+    }
+
+    // MARK: Cleanup
+
+    func applyCleanup() {
+        guard let processor = SegmentPostProcessor.current(
+            engine: document.engine.flatMap { ModelEngineKind(rawValue: $0.lowercased()) } ?? .whisper) else { return }
+        mutate(actionName: TXL.t("undo.cleanup", "Limpiar el texto")) { doc in
+            if let segments = doc.segments {
+                let active = segments.filter { !$0.isDeleted }
+                let processed = processor.process(active)
+                let keptById = Dictionary(uniqueKeysWithValues: processed.map { ($0.id, $0) })
+                for i in doc.segments!.indices {
+                    if !doc.segments![i].isDeleted {
+                        if let kept = keptById[doc.segments![i].id] {
+                            doc.segments![i].text = kept.text
+                            doc.segments![i].words = kept.words
+                            doc.segments![i].endTime = kept.endTime
+                        } else {
+                            doc.segments![i].isDeleted = true
+                        }
+                    }
+                }
+            } else {
+                doc.text = processor.applyReplacements(to: doc.text)
+            }
         }
     }
 
@@ -408,6 +677,29 @@ final class DocumentEditor: ObservableObject {
         save()
     }
 
+    /// Stores translations per segment by UUID, updates fullTextTranslations, and saves without undo.
+    func storeSegmentTranslations(_ byId: [UUID: String], language: String) {
+        guard let segs = document.segments else { return }
+        var updatedSegments = segs
+        var hasChanges = false
+        for i in 0..<updatedSegments.count {
+            let id = updatedSegments[i].id
+            if let trans = byId[id] {
+                var tMap = updatedSegments[i].translations ?? [:]
+                tMap[language] = trans
+                updatedSegments[i].translations = tMap
+                hasChanges = true
+            }
+        }
+        guard hasChanges else { return }
+        document.segments = updatedSegments
+        rebuildVisible()
+        if document.fullTextTranslations == nil { document.fullTextTranslations = [:] }
+        let visibleActive = updatedSegments.filter { !$0.isDeleted }
+        document.fullTextTranslations?[language] = visibleActive.compactMap { $0.translations?[language] }.joined(separator: "\n")
+        save()
+    }
+
     /// Updates fields written by services (AI summary, translations) without an undo step.
     func refreshFromStore(_ t: Transcription) {
         guard t.id == document.id else { return }
@@ -415,6 +707,97 @@ final class DocumentEditor: ObservableObject {
         document.aiSummary = t.aiSummary
         document.aiTags = t.aiTags
         document.fullTextTranslations = t.fullTextTranslations
+        document.meetingNotes = t.meetingNotes
+    }
+
+    // MARK: Anomalies
+
+    private var cachedAnomalyReport: (segments: [TranscriptionSegment]?, duration: TimeInterval, report: AnomalyReport)?
+
+    var anomalyReport: AnomalyReport {
+        let segs = document.segments ?? []
+        let dur = documentDuration
+        if let cached = cachedAnomalyReport,
+           cached.duration == dur,
+           cached.segments == document.segments {
+            return cached.report
+        }
+        let report = TranscriptionAnomalyDetector.analyze(segs, duration: dur, unheard: document.unheardSpans)
+        cachedAnomalyReport = (document.segments, dur, report)
+        return report
+    }
+
+    func dismissAnomaly() {
+        document.anomalyDismissed = true
+        save()
+    }
+
+    func retranscribe(modelId: String) {
+        guard let url = document.sourceURL, url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return }
+        var settings = QuickSettingsModel.defaultSettings()
+        settings.selectedModelId = modelId
+        settings.language = document.language
+        settings.context = document.context
+        let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
+        let fileName = "\(document.title).\(ext)"
+        let id = JobManager.shared.enqueue(fileURL: url, fileName: fileName, settings: settings, source: .file, userInitiated: true)
+        WorkspaceState.shared.showToast(ToastItem(
+            icon: .info,
+            text: TXL.t("translation.whisper.queued", "Trabajo añadido a la cola"),
+            actionTitle: TXL.t("common.show", "Ver"),
+            action: { WorkspaceState.shared.open(job: id) }
+        ))
+    }
+
+    // MARK: Clean and literal versions
+
+    /// Shows the other version; the first time it transcribes the saved audio again.
+    func showStyle(_ style: TranscriptStyle) {
+        guard document.transcriptStyle != nil, document.transcriptStyle != style, !isTranscribingAlternate else { return }
+        if document.alternate?.style == style {
+            mutate(actionName: TXL.t("undo.style", "Cambiar de versión")) { $0.swapVersions() }
+            return
+        }
+        guard let url = document.sourceURL, let modelId = document.modelId else { return }
+        guard !JobManager.shared.isProcessing else {
+            WorkspaceState.shared.showToast(ToastItem(
+                icon: .info, text: TXL.t("editor.style.busy", "Espera a que termine la transcripción en curso")))
+            return
+        }
+        var settings = TranscriptionSettings.default
+        settings.language = document.language
+        settings.selectedModelId = modelId
+        settings.transcriptStyle = style
+        settings.context = document.context
+        isTranscribingAlternate = true
+        Task {
+            defer { isTranscribingAlternate = false }
+            do {
+                let result = try await TranscriptionService.shared.transcribe(
+                    file: url, modelId: modelId, settings: settings, onProgress: { _ in })
+                mutate(actionName: TXL.t("undo.style", "Cambiar de versión")) { doc in
+                    doc.alternate = TranscriptVersion(
+                        style: style, segments: TranscriptVersion.copySpeakers(from: doc.segments ?? [], to: result.segments))
+                    doc.swapVersions()
+                }
+            } catch {
+                AppLogger.shared.logError(error, context: "Alternate version failed", category: .transcription)
+                WorkspaceState.shared.showToast(ToastItem(
+                    icon: .info, text: TXL.t("editor.style.failed", "No se pudo crear la otra versión")))
+            }
+        }
+    }
+
+    /// Why the other version cannot be created; nil when it can be shown.
+    var alternateUnavailableReason: String? {
+        if document.alternate != nil { return nil }
+        guard let url = document.sourceURL, url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
+            return TXL.t("editor.style.needsAudio", "Necesita el audio, que no se guardó con esta transcripción")
+        }
+        guard let modelId = document.modelId, TranscriptionService.shared.isModelDownloaded(modelId) else {
+            return TXL.t("editor.style.needsModel", "Necesita el modelo con el que se transcribió, que ya no está descargado")
+        }
+        return nil
     }
 
     // MARK: Find and replace (spec 7.9)
@@ -430,8 +813,16 @@ final class DocumentEditor: ObservableObject {
     }
 
     private func recomputeMatches() {
-        guard let f = find, !f.query.isEmpty else { matches = []; return }
-        matches = EditorOperations.findMatches(f.query, in: visible, caseSensitive: f.caseSensitive, wholeWord: f.wholeWord)
+        guard let f = find, !f.query.isEmpty else {
+            matchesBySegment = [:]
+            turnMarks.matches = []
+            if !matches.isEmpty { matches = [] }
+            return
+        }
+        let found = EditorOperations.findMatches(f.query, in: visible, caseSensitive: f.caseSensitive, wholeWord: f.wholeWord)
+        matchesBySegment = Dictionary(grouping: found, by: \.segmentId)
+        turnMarks.matches = visible.filter { matchesBySegment[$0.id] != nil }.map(\.startTime)
+        matches = found
         if let current = find?.current, current >= matches.count { find?.current = 0 }
     }
 
@@ -458,7 +849,10 @@ final class DocumentEditor: ObservableObject {
     }
 
     func replaceAll() {
-        guard let f = find, !matches.isEmpty else { return }
+        guard let f = find, let first = matches.first else { return }
+        let example = segment(first.segmentId)?.text ?? ""
+        let terms = VocabularySuggestions.terms(
+            from: example, to: EditorOperations.replacing([first], in: example, with: f.replacement), language: document.language)
         let grouped = Dictionary(grouping: matches, by: \.segmentId)
         let count = matches.count
         mutate(actionName: TXL.t("undo.replaceAll", "Reemplazar todo")) { doc in
@@ -473,6 +867,7 @@ final class DocumentEditor: ObservableObject {
                         TXL.n("toast.segments", "%d segmento", "%d segmentos", grouped.count)),
             actionTitle: TXL.t("common.undo", "Deshacer"),
             action: { [weak self] in self?.undoManager?.undo() }))
+        VocabularySuggestions.offer(terms, after: 4.5)
     }
 
     // MARK: Playback tracking
@@ -483,17 +878,23 @@ final class DocumentEditor: ObservableObject {
 
     private func trackPlayback(at time: TimeInterval) {
         guard playback.documentId == document.id else {
-            if playingSegmentId != nil { playingSegmentId = nil; activeWordIndex = nil }
+            if playing.id != nil { playing.id = nil; activeWord.index = nil }
             return
         }
         let idx = EditorOperations.segmentIndex(at: time, in: visible)
+        let word = idx.flatMap { EditorOperations.wordIndex(at: time, in: wordsToTrack(in: visible[$0])) }
         let newId = idx.map { visible[$0].id }
-        if newId != playingSegmentId { playingSegmentId = newId }
-        var word: Int? = nil
-        if let idx, let words = visible[idx].words, EditorOperations.wordsMatch(words, text: visible[idx].text) {
-            word = EditorOperations.wordIndex(at: time, in: words)
-        }
-        if word != activeWordIndex { activeWordIndex = word }
+        // The word goes first when the segment changes, so the new one never shows a word of the old one.
+        if newId != playing.id { activeWord.index = nil; playing.id = newId }
+        if word != activeWord.index { activeWord.index = word }
+    }
+
+    private func wordsToTrack(in segment: TranscriptionSegment) -> [TranscriptionSegment.WordTimestamp] {
+        if let trackedWords, trackedWords.segment == segment.id { return trackedWords.words }
+        let words = segment.words ?? []
+        let usable = EditorOperations.wordsMatch(words, text: segment.text) ? words : []
+        trackedWords = (segment.id, usable)
+        return usable
     }
 
     // MARK: Mutation, undo and persistence
@@ -518,6 +919,7 @@ final class DocumentEditor: ObservableObject {
         }
         undoManager?.setActionName(actionName)
         save()
+        if document.speakerNames != old.speakerNames { KnownVoices.shared.follow(document, before: old) }
     }
 
     private func recomputedText(_ t: Transcription) -> Transcription {
@@ -528,25 +930,20 @@ final class DocumentEditor: ObservableObject {
         return t
     }
 
-    private var saveTask: Task<Void, Never>?
-
     func save() {
         let snapshot = document
         let editedId = selection.first
         LibraryStore.shared.didSave(snapshot)
-        saveTask = Task { [weak self] in
-            let storage = TranscriptionStorage.shared
-            let ok = await Task.detached(priority: .utility) { storage.saveQuietly(snapshot) }.value
-            guard let self else { return }
-            if ok {
-                if !self.failedSaves.isEmpty {
-                    self.failedSaves.removeAll()
-                    WorkspaceState.shared.dismissBanner(key: "save:\(snapshot.id)")
-                }
-            } else {
-                self.reportSaveFailure(segmentId: editedId)
-            }
+        DocumentSaver.shared.schedule(snapshot) { [weak self] saved in
+            Task { @MainActor in self?.saveFinished(saved, segmentId: editedId) }
         }
+    }
+
+    private func saveFinished(_ saved: Bool, segmentId: UUID?) {
+        guard saved else { return reportSaveFailure(segmentId: segmentId) }
+        guard !failedSaves.isEmpty else { return }
+        failedSaves.removeAll()
+        WorkspaceState.shared.dismissBanner(key: "save:\(id)")
     }
 
     private func reportSaveFailure(segmentId: UUID?) {

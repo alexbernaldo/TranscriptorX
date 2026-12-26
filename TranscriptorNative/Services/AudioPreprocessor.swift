@@ -1,331 +1,148 @@
+import AVFoundation
 import Foundation
 
-/// Audio preprocessing pipeline for transcription
-/// Handles conversion, noise reduction, voice isolation, and normalization
-///
-/// Pipeline de procesamiento:
-/// 1. Conversión a WAV (siempre)
-/// 2. DeepFilterNet - reducción de ruido (opcional)
-/// 3. HTDemucs - aislamiento de voz (opcional)
-/// 4. EBU R128 - normalización (opcional)
-///
-class AudioPreprocessor {
-    
-    // MARK: - Singleton
-    static let shared = AudioPreprocessor()
-    
-    // MARK: - Audio Engine
-    private let audioEngine = AudioEngineManager.shared
-    
-    // MARK: - Cancellation Support
-    private var isCancelled = false
-    private var activeProcess: Process?
-    
-    // MARK: - Paths
-    private var ffmpegPath: String {
-        // Try common locations
-        let paths = [
-            "/opt/homebrew/bin/ffmpeg",
-            "/usr/local/bin/ffmpeg",
-            "/usr/bin/ffmpeg"
-        ]
-        return paths.first { FileManager.default.fileExists(atPath: $0) } ?? "ffmpeg"
+/// The audio that an engine transcribes.
+struct PreparedAudio {
+    /// The original file, or a WAV of the workspace when it needed a conversion or a filter.
+    let url: URL
+    /// 16 kHz, mono.
+    let samples: [Float]
+    /// Filters that failed; the audio does not have them.
+    let failedFilters: [AudioFilter]
+    /// Where someone speaks. The search starts at once, while the engine works.
+    let speech: Task<[TimeSpan], Error>
+
+    init(url: URL, samples: [Float], failedFilters: [AudioFilter] = []) {
+        self.url = url
+        self.samples = samples
+        self.failedFilters = failedFilters
+        speech = Task { try await SpeechDetector.shared.speech(in: samples) }
     }
-    
-    // MARK: - Preprocessing Options
-    struct Options {
-        var isolateVoice: Bool = false    // HTDemucs - voice separation
-        var denoise: Bool = false         // DeepFilterNet - noise reduction
-        var normalize: Bool = false       // EBU R128 normalization
-        var useVAD: Bool = false          // Voice Activity Detection for segmentation
-        
-        static let `default` = Options()
-    }
-    
-    // MARK: - Status
-    
-    /// Verifica qué procesadores avanzados están disponibles
-    var advancedProcessorsAvailable: AudioEngineManager.AvailableProcessors {
-        audioEngine.availableProcessors
-    }
-    
-    // MARK: - Cancellation
-    
-    /// Cancel any ongoing preprocessing
-    func cancel() {
-        isCancelled = true
-        activeProcess?.terminate()
-        activeProcess = nil
-        AppLogger.shared.log("AudioPreprocessor cancelled", category: .transcription)
-    }
-    
-    /// Reset cancellation state for new processing
-    func resetCancellation() {
-        isCancelled = false
-        activeProcess = nil
-    }
-    
-    // MARK: - Progress Callback
-    typealias ProgressCallback = (Double, String) -> Void
-    
-    // MARK: - Main Pipeline
-    
-    /// Process audio file through the preprocessing pipeline
-    /// - Parameters:
-    ///   - inputFile: Original audio file (any format)
-    ///   - options: Preprocessing options selected by user
-    ///   - onProgress: Progress callback (0.0-1.0, status message)
-    /// - Returns: URL to the processed WAV file ready for Whisper
-    func process(
-        inputFile: URL,
-        options: Options,
-        onProgress: @escaping ProgressCallback
-    ) async throws -> URL {
-        
-        let processId = UUID().uuidString.prefix(8)
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("transcriptor_\(processId)")
-        
-        // Create temp directory
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        
-        print("DEBUG AudioPreprocessor: Starting pipeline for \(inputFile.lastPathComponent)")
-        print("DEBUG AudioPreprocessor: Temp directory: \(tempDir.path)")
-        print("DEBUG AudioPreprocessor: Options - isolateVoice: \(options.isolateVoice), denoise: \(options.denoise), normalize: \(options.normalize), useVAD: \(options.useVAD)")
-        
-        var currentFile = inputFile
-        var stepProgress: Double = 0
-        let totalSteps = calculateTotalSteps(options: options)
-        var currentStep = 0
-        
-        // Helper to update progress
-        func updateProgress(_ message: String) {
-            currentStep += 1
-            stepProgress = Double(currentStep) / Double(totalSteps)
-            DispatchQueue.main.async {
-                onProgress(stepProgress * 0.3, message) // Pre-processing is 30% of total
-            }
+}
+
+enum AudioFilter: String, CaseIterable {
+    case isolateVoice, reduceNoise, evenVolume
+
+    /// Shown when the filter fails and the transcription goes on without it.
+    var failureText: String {
+        switch self {
+        case .isolateVoice: return TXL.t("filters.failed.voice", "No se pudo aislar la voz.")
+        case .reduceNoise: return TXL.t("filters.failed.noise", "No se pudo reducir el ruido.")
+        case .evenVolume: return TXL.t("filters.failed.volume", "No se pudo normalizar el volumen.")
         }
-        
-        // STEP 1: Convert to WAV (Always required)
-        onProgress(0.05, "Convirtiendo audio...")
-        let baseWav = tempDir.appendingPathComponent("temp_base.wav")
-        try await convertToWav(input: currentFile, output: baseWav)
-        currentFile = baseWav
-        updateProgress("Audio convertido")
-        
-        // STEP 2: Advanced Audio Processing (DeepFilter + HTDemucs)
-        if options.denoise || options.isolateVoice {
-            // Inicializar AudioEngine si es necesario
-            if !audioEngine.isInitialized {
-                do {
-                    try await audioEngine.initialize()
-                } catch {
-                    print("DEBUG AudioPreprocessor: AudioEngine initialization failed: \(error.localizedDescription)")
-                }
-            }
-            
-            // Procesar con AudioEngine
+    }
+
+    /// What the job shows while the filter works; nil when it is quick.
+    fileprivate var toolName: String? {
+        switch self {
+        case .isolateVoice: return "Demucs"
+        case .reduceNoise: return "DeepFilter"
+        case .evenVolume: return nil
+        }
+    }
+}
+
+/// Opens the audio and applies the filters that the user chose, each one on the format it needs:
+/// voice (44.1 kHz stereo) → noise (48 kHz) → volume → 16 kHz mono.
+enum AudioPreprocessor {
+    struct Format {
+        let sampleRate: Int
+        let channels: Int
+
+        static let speech = Format(sampleRate: AudioLoader.speechSampleRate, channels: 1)
+        static let voiceIsolation = Format(sampleRate: 44_100, channels: 2)
+        static let noiseReduction = Format(sampleRate: 48_000, channels: 1)
+    }
+
+    static func prepare(
+        _ file: URL, settings: TranscriptionSettings, in workspace: JobWorkspace, onPhase: ((JobPhase) -> Void)? = nil
+    ) async throws -> PreparedAudio {
+        let filters = filters(in: settings)
+        let tools = filters.compactMap(\.toolName)
+        onPhase?(.preprocessing(detail: tools.isEmpty ? nil : tools.joined(separator: " + ")))
+
+        var current = file
+        var failed: [AudioFilter] = []
+        for filter in filters {
             do {
-                currentFile = try await audioEngine.processForTranscription(
-                    currentFile,
-                    reduceNoise: options.denoise,
-                    isolateVoice: options.isolateVoice
-                ) { progress, status in
-                    DispatchQueue.main.async {
-                        onProgress(0.05 + progress * 0.2, status)
-                    }
-                }
-                
-                if options.denoise {
-                    updateProgress("Ruido eliminado")
-                }
-                if options.isolateVoice {
-                    updateProgress("Voz aislada")
-                }
+                current = try await apply(filter, to: current, in: workspace, onPhase: onPhase)
             } catch {
-                print("DEBUG AudioPreprocessor: Advanced processing failed: \(error.localizedDescription)")
-                // Continue with original audio if processing fails
+                try Task.checkCancellation()
+                // Without FFmpeg there is no way to read this file, with or without the filter.
+                if case PreprocessorError.ffmpegNotFound = error, !AudioLoader.canDecode(file) { throw error }
+                AppLogger.shared.logError(error, context: "Filter \(filter.rawValue) failed; using the audio without it", category: .transcription)
+                failed.append(filter)
             }
         }
-        
-        // STEP 3: Normalization (EBU R128) - Optional
-        if options.normalize {
-            onProgress(stepProgress * 0.3, "Normalizando volumen...")
-            let normalizedWav = tempDir.appendingPathComponent("temp_normalized.wav")
-            try await normalizeAudio(input: currentFile, output: normalizedWav)
-            currentFile = normalizedWav
-            updateProgress("Audio normalizado")
+        if !AudioLoader.canDecode(current) {
+            current = try await convert(current, to: .speech, name: "speech", in: workspace)
         }
-        
-        print("DEBUG AudioPreprocessor: Pipeline complete, output: \(currentFile.path)")
-        onProgress(0.3, "Preprocesamiento completado")
-        
-        return currentFile
+        return PreparedAudio(url: current, samples: try AudioLoader.samples(from: current), failedFilters: failed)
     }
-    
-    // MARK: - Cleanup
-    
-    /// Clean up temporary files after transcription
-    func cleanup(tempDir: URL) {
-        do {
-            if tempDir.path.contains("transcriptor_") {
-                try FileManager.default.removeItem(at: tempDir)
-                print("DEBUG AudioPreprocessor: Cleaned up \(tempDir.path)")
-            }
-        } catch {
-            print("DEBUG AudioPreprocessor: Cleanup failed: \(error.localizedDescription)")
-        }
-    }
-    
-    /// Clean up all transcriptor temp files
-    func cleanupAll() {
-        let tempDir = FileManager.default.temporaryDirectory
-        do {
-            let contents = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
-            for item in contents where item.lastPathComponent.hasPrefix("transcriptor_") {
-                try FileManager.default.removeItem(at: item)
-            }
-            print("DEBUG AudioPreprocessor: Cleaned up all temp files")
-        } catch {
-            print("DEBUG AudioPreprocessor: Cleanup all failed: \(error.localizedDescription)")
-        }
-    }
-    
-    // MARK: - Private Methods
-    
-    private func calculateTotalSteps(options: Options) -> Int {
-        var steps = 1 // Base conversion is always required
-        if options.isolateVoice { steps += 1 }
-        if options.denoise { steps += 1 }
-        if options.normalize { steps += 1 }
-        return steps
-    }
-    
-    /// Convert any audio format to WAV (16kHz, Mono, PCM)
-    private func convertToWav(input: URL, output: URL) async throws {
-        if isCancelled {
-            throw PreprocessorError.cancelled
-        }
-        let inputSize = (try? FileManager.default.attributesOfItem(atPath: input.path)[.size] as? Int) ?? 0
-        guard inputSize > 44 else {
-            throw PreprocessorError.emptyAudioFile
-        }
-        print("DEBUG AudioPreprocessor: Converting \(input.path) to WAV")
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: ffmpegPath)
-        
-        // FFmpeg arguments for Whisper-compatible WAV:
-        // -i: input file
-        // -ar 16000: 16kHz sample rate (Whisper requirement)
-        // -ac 1: mono channel
-        // -c:a pcm_s16le: 16-bit PCM encoding
-        // -y: overwrite output
-        process.arguments = [
-            "-hide_banner",
-            "-loglevel", "error",
-            "-i", input.path,
-            "-ar", "16000",
-            "-ac", "1",
-            "-c:a", "pcm_s16le",
-            "-y",
-            output.path
-        ]
-        
-        // Set environment
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        process.environment = env
-        
-        // Capture output
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
-        process.standardOutput = FileHandle.nullDevice
-        
-        activeProcess = process
-        defer {
-            if activeProcess === process {
-                activeProcess = nil
-            }
-        }
 
-        try process.run()
-        process.waitUntilExit()
-        
-        if process.terminationStatus != 0 {
-            if isCancelled || process.terminationStatus == 15 {
-                throw PreprocessorError.cancelled
-            }
-            let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-            let errorMessage = (String(data: errorData, encoding: .utf8) ?? "Unknown error")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            print("DEBUG AudioPreprocessor: FFmpeg error: \(errorMessage)")
-            throw PreprocessorError.conversionFailed(errorMessage)
-        }
-        
-        // Verify output exists
-        guard FileManager.default.fileExists(atPath: output.path) else {
-            throw PreprocessorError.outputNotFound
-        }
-        
-        print("DEBUG AudioPreprocessor: Conversion successful: \(output.path)")
+    static func filters(in settings: TranscriptionSettings) -> [AudioFilter] {
+        [(settings.isolateVoice, AudioFilter.isolateVoice), (settings.deepfilter, .reduceNoise), (settings.normalize, .evenVolume)]
+            .filter(\.0).map(\.1)
     }
-    
-    /// Normalize audio using FFmpeg's loudnorm filter (EBU R128)
-    private func normalizeAudio(input: URL, output: URL) async throws {
-        if isCancelled {
-            throw PreprocessorError.cancelled
-        }
-        print("DEBUG AudioPreprocessor: Normalizing \(input.path)")
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: ffmpegPath)
-        
-        // Two-pass loudnorm for EBU R128 compliance
-        // Target: -16 LUFS (good for speech)
-        process.arguments = [
-            "-hide_banner",
-            "-loglevel", "error",
-            "-i", input.path,
-            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-            "-ar", "16000",
-            "-ac", "1",
-            "-c:a", "pcm_s16le",
-            "-y",
-            output.path
-        ]
-        
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        process.environment = env
-        
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
-        process.standardOutput = FileHandle.nullDevice
-        
-        activeProcess = process
-        defer {
-            if activeProcess === process {
-                activeProcess = nil
-            }
-        }
 
-        try process.run()
-        process.waitUntilExit()
-        
-        if process.terminationStatus != 0 {
-            if isCancelled || process.terminationStatus == 15 {
-                throw PreprocessorError.cancelled
+    private static func apply(
+        _ filter: AudioFilter, to file: URL, in workspace: JobWorkspace, onPhase: ((JobPhase) -> Void)?
+    ) async throws -> URL {
+        switch filter {
+        case .isolateVoice:
+            let model = try await VoiceIsolationModel.shared.prepare { onPhase?(.downloadingVoiceModel(fraction: $0)) }
+            onPhase?(.preprocessing(detail: filter.toolName))
+            let stereo = try await convert(file, to: .voiceIsolation, name: "stereo", in: workspace)
+            let voice = workspace.file("voice.wav")
+            try await VoiceIsolator(modelURL: model).isolateVoice(of: stereo, to: voice) { fraction in
+                onPhase?(.preprocessing(detail: "\(filter.toolName ?? "") · \(Int(fraction * 100)) %"))
             }
-            let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-            let errorMessage = (String(data: errorData, encoding: .utf8) ?? "Unknown error")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            print("DEBUG AudioPreprocessor: Normalization error: \(errorMessage)")
-            throw PreprocessorError.normalizationFailed(errorMessage)
+            return voice
+        case .reduceNoise:
+            return try await DeepFilterBridge.reduceNoise(
+                of: try await convert(file, to: .noiseReduction, name: "noisy", in: workspace), in: workspace)
+        case .evenVolume:
+            let output = workspace.file("volume.wav")
+            // EBU R128, at the level usual for speech.
+            try await ffmpeg(["-i", file.path, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11"] + arguments(for: .speech) + [output.path])
+            return output
         }
-        
-        print("DEBUG AudioPreprocessor: Normalization successful: \(output.path)")
+    }
+
+    // MARK: - Formats
+
+    /// AVFoundation reads the usual formats; mkv, webm and ogg need FFmpeg.
+    static func convert(_ file: URL, to format: Format, name: String, in workspace: JobWorkspace) async throws -> URL {
+        let output = workspace.file("\(name).wav")
+        guard AudioLoader.canDecode(file) else {
+            try await ffmpeg(["-i", file.path] + arguments(for: format) + [output.path])
+            return output
+        }
+        var options = ["-f", "WAVE", "-d", "LEI16@\(format.sampleRate)", "-c", "\(format.channels)"]
+        // afconvert refuses to mix stereo into stereo.
+        if try AVAudioFile(forReading: file).fileFormat.channelCount != format.channels { options.append("--mix") }
+        let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/afconvert"), options + [file.path, output.path])
+        guard result.status == 0 else { throw PreprocessorError.conversionFailed(result.standardError) }
+        return output
+    }
+
+    private static func arguments(for format: Format) -> [String] {
+        ["-vn", "-ar", "\(format.sampleRate)", "-ac", "\(format.channels)", "-c:a", "pcm_s16le"]
+    }
+
+    /// A copy that the app can play, for the formats that macOS does not open.
+    static func playableCopy(of file: URL, in workspace: JobWorkspace) async throws -> URL {
+        let output = workspace.file(file.deletingPathExtension().lastPathComponent + ".m4a")
+        try await ffmpeg(["-i", file.path, "-vn", "-c:a", "aac", "-b:a", "128k", output.path])
+        return output
+    }
+
+    private static func ffmpeg(_ arguments: [String]) async throws {
+        guard let tool = ProcessRunner.find("ffmpeg") else { throw PreprocessorError.ffmpegNotFound }
+        let result = try await ProcessRunner.run(tool, ["-nostdin", "-hide_banner", "-loglevel", "error", "-y"] + arguments)
+        guard result.status == 0 else {
+            throw PreprocessorError.conversionFailed(result.standardError.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
     }
 }
 
@@ -333,40 +150,24 @@ class AudioPreprocessor {
 
 enum PreprocessorError: LocalizedError {
     case conversionFailed(String)
-    case normalizationFailed(String)
-    case voiceIsolationFailed(String)
-    case denoiserFailed(String)
+    case filterFailed(String)
     case emptyAudioFile
-    case outputNotFound
     case ffmpegNotFound
-    case cancelled
-
-    private var isSpanishUI: Bool {
-        UserDefaults.standard.string(forKey: "app_ui_language") == "es"
-    }
 
     private func localized(_ spanish: String, _ english: String) -> String {
-        isSpanishUI ? spanish : english
+        UserDefaults.standard.string(forKey: "app_ui_language") == "es" ? spanish : english
     }
-    
+
     var errorDescription: String? {
         switch self {
-        case .conversionFailed(let msg):
-            return localized("Error al convertir audio: \(msg)", "Audio conversion failed: \(msg)")
-        case .normalizationFailed(let msg):
-            return localized("Error al normalizar audio: \(msg)", "Audio normalization failed: \(msg)")
-        case .voiceIsolationFailed(let msg):
-            return localized("Error al aislar voz: \(msg)", "Voice isolation failed: \(msg)")
-        case .denoiserFailed(let msg):
-            return localized("Error al eliminar ruido: \(msg)", "Noise reduction failed: \(msg)")
+        case .conversionFailed(let detail):
+            return localized("Error al convertir audio: \(detail)", "Audio conversion failed: \(detail)")
+        case .filterFailed(let detail):
+            return localized("Error al aplicar el filtro: \(detail)", "The filter failed: \(detail)")
         case .emptyAudioFile:
             return localized("El archivo de audio está vacío", "The audio file is empty")
-        case .outputNotFound:
-            return localized("No se generó el archivo de salida", "No output file was generated")
         case .ffmpegNotFound:
             return localized("FFmpeg no encontrado", "FFmpeg not found")
-        case .cancelled:
-            return localized("Preprocesamiento cancelado", "Preprocessing cancelled")
         }
     }
 }

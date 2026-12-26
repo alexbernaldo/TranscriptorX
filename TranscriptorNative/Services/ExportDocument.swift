@@ -9,11 +9,13 @@ struct ExportDocument {
     let createdAt: Date
     let duration: TimeInterval
     let language: String
-    let modelName: String
+    /// Technical name of the model that wrote it; nil when nobody knows.
+    let modelId: String?
     let hasSpeakers: Bool
     let hasTimestamps: Bool
     let segments: [ExportSegment]
     let plainText: String
+    let paragraphs: [String]
     /// Nombres personalizados de hablantes: clave = índice como String (#8).
     var speakerNames: [String: String]? = nil
 
@@ -37,7 +39,11 @@ struct ExportDocument {
         var favoritesOnly = false
         var maxCharactersPerLine: Int? = nil
         var fps: Int = 25   // solo avid
+        var paragraphBreaks: Bool = true
     }
+
+    /// Arabic, Hebrew and others start each line on the right.
+    var isRightToLeft: Bool { WritingScript.isRightToLeft(plainText.isEmpty ? segments.first?.text ?? "" : plainText) }
 
     /// Whether there is any content worth exporting
     var isEmpty: Bool {
@@ -47,6 +53,21 @@ struct ExportDocument {
     /// Total number of unique speakers (0 if no diarization)
     var speakerCount: Int {
         Set(segments.compactMap { $0.speaker }).count
+    }
+
+    /// Date, duration, language and model, each one with its name.
+    var details: [String] {
+        let date = DateFormatter()
+        date.locale = TXL.locale
+        date.dateStyle = .long
+        date.timeStyle = .short
+        var details = [TXL.f("export.detail.date", "Fecha: %@", date.string(from: createdAt))]
+        if duration > 0 { details.append(TXL.f("export.detail.duration", "Duración: %@", TXFormat.clock(duration))) }
+        if !language.isEmpty, language != "auto" {
+            details.append(TXL.f("export.detail.language", "Idioma: %@", TXFormat.languageName(language)))
+        }
+        if let modelId { details.append(TXL.f("export.detail.model", "Modelo: %@", ModelCatalog.formattedName(for: modelId))) }
+        return details
     }
 
     // MARK: - Factory
@@ -61,57 +82,61 @@ struct ExportDocument {
     ) -> ExportDocument {
         let title = transcription?.title
             ?? fileName?.replacingOccurrences(of: "\\.[^.]+$", with: "", options: .regularExpression)
-            ?? "Transcripción"
+            ?? TXL.t("export.untitled", "Transcripción")
 
-        var segments: [ExportSegment] = (result?.segments ?? transcription?.segments ?? [])
+        let rawSegments: [TranscriptionSegment] = (result?.segments ?? transcription?.segments ?? [])
             .filter { !$0.isDeleted }
-            .map { seg in
-                ExportSegment(
-                    startTime: seg.startTime,
-                    endTime: seg.endTime,
-                    text: seg.text,
-                    speaker: seg.speaker,
-                    isFavorite: seg.isFavorite,
-                    allWords: seg.words ?? []
-                )
-            }
-        if options.favoritesOnly {
-            segments = segments.filter { $0.isFavorite }
+        let filteredSegments: [TranscriptionSegment] = options.favoritesOnly
+            ? rawSegments.filter { $0.isFavorite }
+            : rawSegments
+
+        let segments: [ExportSegment] = filteredSegments.map { seg in
+            ExportSegment(
+                startTime: seg.startTime,
+                endTime: seg.endTime,
+                text: seg.text,
+                speaker: seg.speaker,
+                isFavorite: seg.isFavorite,
+                allWords: seg.words ?? []
+            )
         }
 
+        let docLanguage = transcription?.language ?? (settings.language.isEmpty ? "auto" : settings.language)
+
+        let paragraphs: [String]
         let plainText: String
-        if segments.isEmpty {
-            // Plain-text transcription: use stored plainText, not segment join (which would be "")
-            plainText = result?.plainText
+        if !filteredSegments.isEmpty {
+            paragraphs = ParagraphBreaks.paragraphs(for: filteredSegments, language: docLanguage)
+            plainText = segments.map { $0.text }.joined(separator: " ")
+        } else {
+            let sourceText = result?.plainText
                 ?? transcription?.text
                 ?? ""
-        } else {
-            plainText = segments.map { $0.text }.joined(separator: " ")
+            paragraphs = ParagraphBreaks.paragraphs(fromPlainText: sourceText, language: docLanguage)
+            plainText = paragraphs.joined(separator: "\n\n")
         }
 
         let hasSpeakers = segments.contains { $0.speaker != nil }
         let hasTimestamps = !segments.isEmpty
 
-        let modelName = ModelInfo.allModels.first { $0.id == settings.selectedModelId }?.technicalName
-            ?? settings.selectedModelId
-
         return ExportDocument(
             title: title,
             createdAt: transcription?.createdAt ?? Date(),
             duration: transcription?.duration ?? 0,
-            language: settings.language,
-            modelName: modelName,
+            language: docLanguage,
+            modelId: transcription?.modelId,
             hasSpeakers: hasSpeakers,
             hasTimestamps: hasTimestamps,
             segments: segments,
             plainText: plainText,
+            paragraphs: paragraphs,
             speakerNames: transcription?.speakerNames
         )
     }
 
-    /// Etiqueta del hablante para export: nombre personalizado o "Speaker N".
+    /// Etiqueta del hablante para export: nombre personalizado o «Hablante N».
     func speakerLabel(_ index: Int) -> String {
-        speakerNames?["\(index)"] ?? "Speaker \(index + 1)"
+        speakerNames?["\(index)"] ?? TXL.f("speaker.default", "Hablante %d", index + 1)
     }
 }
 
@@ -253,11 +278,20 @@ extension ExportDocument {
 
     /// Line-oriented rendering honouring style + grouping (txt/md/srt fallback/whisper).
     func styledText(options: ExportOptions) -> String {
-        guard !segments.isEmpty else { return plainText }
+        guard !segments.isEmpty else {
+            if options.style == .fullTranscript && !options.paragraphBreaks {
+                return paragraphs.joined(separator: " ")
+            }
+            return plainText
+        }
         let segs = groupedSegments(grouping: options.grouping)
         switch options.style {
         case .fullTranscript:
-            return segs.map { $0.text }.joined(separator: " ")
+            if options.paragraphBreaks {
+                return paragraphs.joined(separator: "\n\n")
+            } else {
+                return segs.map { $0.text }.joined(separator: " ")
+            }
         case .segments:
             return segs.map { segmentLine($0, options: options) }.joined(separator: "\n")
         case .subtitles:

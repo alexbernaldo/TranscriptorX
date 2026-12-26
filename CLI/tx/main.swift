@@ -2,15 +2,32 @@ import Foundation
 
 struct ArgumentError: Error { let message: String }
 
+/// The text in the language of the app.
+func localized(_ spanish: String, _ english: String) -> String {
+    UserDefaults(suiteName: "io.github.alexbernaldo.transcriptorx")?.string(forKey: "app_ui_language") == "es" ? spanish : english
+}
+
 func parse(_ args: [String]) throws -> CLIRequest {
     guard let cmd = args.first, let command = CLICommand(rawValue: cmd) else {
-        throw ArgumentError(message: """
+        throw ArgumentError(message: localized("""
+        Uso:
+          tx transcribe <archivos...> [--language <código>] [--format <txt|srt|vtt|csv|md|json|html>]
+             [--output <archivo>] [--output-dir <carpeta>] [--model <nombre|id|auto>] [--overwrite]
+          tx bench <archivo> [--model <nombre|id|auto>] [--language <código>] [--speakers]
+             [--output <texto.txt>] [--overwrite]
+          tx models [--plain]
+          tx version
+          tx mcp
+        """, """
         Usage:
           tx transcribe <files...> [--language <code>] [--format <txt|srt|vtt|csv|md|json|html>]
              [--output <file>] [--output-dir <dir>] [--model <name|id|auto>] [--overwrite]
+          tx bench <file> [--model <name|id|auto>] [--language <code>] [--speakers]
+             [--output <transcript.txt>] [--overwrite]
           tx models [--plain]
           tx version
-        """)
+          tx mcp
+        """))
     }
     var rest = Array(args.dropFirst())
     var paths: [String] = []
@@ -27,13 +44,14 @@ func parse(_ args: [String]) throws -> CLIRequest {
         case "--model": req.model = rest.removeFirst()
         case "--overwrite": req.overwrite = true
         case "--plain": req.plain = true
+        case "--speakers": req.speakers = true
         default:
-            if a.hasPrefix("--") { throw ArgumentError(message: "Unknown flag: \(a)") }
+            if a.hasPrefix("--") { throw ArgumentError(message: localized("Opción desconocida: \(a)", "Unknown flag: \(a)")) }
             paths.append(a)
         }
     }
     if req.output != nil && req.outputDir != nil {
-        throw ArgumentError(message: "--output and --output-dir are mutually exclusive.")
+        throw ArgumentError(message: localized("Usa --output o --output-dir, pero no los dos.", "--output and --output-dir are mutually exclusive."))
     }
     req.paths = paths
     return req
@@ -41,10 +59,7 @@ func parse(_ args: [String]) throws -> CLIRequest {
 
 func connect() throws -> Int32 {
     let path = NSString(string: "~/Library/Application Support/Transcriptor/cli.sock").expandingTildeInPath
-    let notRunning = """
-    Transcriptor X is not running. Open the app and try again.
-    (Install the tool with: scripts/install_cli.sh)
-    """
+    let notRunning = localized("Transcriptor X no está abierta. Ábrela y vuelve a intentarlo.", "Transcriptor X is not running. Open the app and try again.")
     guard FileManager.default.fileExists(atPath: path) else {
         throw ArgumentError(message: notRunning)
     }
@@ -65,7 +80,7 @@ func writeOutput(text: String, req: CLIRequest) throws {
     if let output = req.output {
         let dest = NSString(string: output).expandingTildeInPath
         if FileManager.default.fileExists(atPath: dest) && req.overwrite != true {
-            throw ArgumentError(message: "Output file already exists. Pass --overwrite to replace it.")
+            throw ArgumentError(message: localized("El archivo de salida ya existe. Añade --overwrite para reemplazarlo.", "Output file already exists. Pass --overwrite to replace it."))
         }
         try text.write(toFile: dest, atomically: true, encoding: .utf8)
     } else if let dir = req.outputDir {
@@ -74,11 +89,13 @@ func writeOutput(text: String, req: CLIRequest) throws {
         let ext = req.format ?? "txt"
         let dest = (dirPath as NSString).appendingPathComponent("\(base).\(ext)")
         if FileManager.default.fileExists(atPath: dest) && req.overwrite != true {
-            throw ArgumentError(message: "Output file already exists. Pass --overwrite to replace it.")
+            throw ArgumentError(message: localized("El archivo de salida ya existe. Añade --overwrite para reemplazarlo.", "Output file already exists. Pass --overwrite to replace it."))
         }
         try text.write(toFile: dest, atomically: true, encoding: .utf8)
     }
 }
+
+if CommandLine.arguments.dropFirst().first == "mcp" { serveMCP() }
 
 do {
     let req = try parse(Array(CommandLine.arguments.dropFirst()))
@@ -106,9 +123,13 @@ do {
                 if event.payload == "stream-end" { exit(0) }
                 if req.output == nil && req.outputDir == nil { exit(0) }
             case .failed, .error:
-                FileHandle.standardError.write("tx: \(event.message ?? "failed")\n".data(using: .utf8)!)
+                FileHandle.standardError.write("tx: \(event.message ?? localized("ha fallado", "failed"))\n".data(using: .utf8)!)
                 exit(1)
-            case .models, .version, .accepted:
+            case .bench:
+                try writeOutput(text: event.text ?? "", req: req)
+                print(event.payload ?? "")
+                exit(0)
+            case .models, .version, .accepted, .history:
                 if let p = event.payload { print(p) }
             }
         }

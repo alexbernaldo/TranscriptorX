@@ -1,55 +1,87 @@
 # Third-Party Notices
 
 Transcriptor X distribuye o enlaza componentes de terceros. Este documento
-recoge su atribución. Los textos de licencia completos están junto a este
-fichero, en la carpeta indicada para cada componente cuando aplica.
-
-## Componentes redistribuidos dentro de `demucs-bundled`
-
-`TranscriptorNative/AudioEngine/lib/demucs-bundled` es un ejecutable generado
-con PyInstaller que empaqueta los siguientes proyectos:
-
-### PyTorch
-- Licencia: BSD-3-Clause
-- Copyright: The PyTorch Authors (Facebook, Inc.)
-- Texto completo: ver `licenses/torch-LICENSE.txt` y `licenses/torch-NOTICE.txt`
-
-### torchaudio
-- Licencia: BSD-2-Clause
-- Copyright: The torchaudio Authors (Facebook, Inc.)
-- Texto completo: ver `licenses/torchaudio-LICENSE.txt`
-
-### Demucs
-- Licencia: MIT (código)
-- Copyright: Meta Platforms, Inc. and affiliates
-- Texto completo: ver `licenses/demucs-LICENSE.txt`
-- **Nota sobre pesos:** los pesos preentrenados de Demucs (htdemucs) se
-  distribuyen bajo CC-BY-NC 4.0. **No se redistribuyen en este repositorio ni
-  en el binario**; la aplicación los descarga en tiempo de ejecución.
-
-### Otras dependencias empaquetadas
-numpy (BSD), sympy (BSD), networkx (BSD), einops (MIT), julius (MIT),
-openunmix (MIT), dora-search (MIT), coremltools (BSD), lameenc (LGPL),
-PyInstaller (GPLv2-or-later con excepción para el bootloader), y otras
-dependencias transitivas. Ver `licenses/LICENSES-INVENTORY.txt` para la lista
-completa con su licencia.
+recoge su atribución, y también va dentro de la app. Los textos de licencia
+completos están junto a este fichero, en la carpeta indicada para cada componente cuando aplica.
 
 ## Componentes redistribuidos como `deep-filter`
 
 `TranscriptorNative/AudioEngine/lib/deep-filter` es un ejecutable derivado de
 **DeepFilterNet** (Rikorose).
-- Licencia: MIT / Apache-2.0 (dual)
-- Texto completo: ver el repositorio upstream
-  `https://github.com/Rikorose/DeepFilterNet` (el binario no lleva el fichero de
-  licencia incrustado; no se ha capturado copia local)
-- **Nota:** los pesos del modelo (df_v3_48kHz.onnx) se descargan en tiempo de
-  ejecución y no se redistribuyen aquí.
+- Compilado del código original, versión 0.5.6, sin cambios
+  (`https://github.com/Rikorose/DeepFilterNet`), con `scripts/build_deep_filter.sh`.
+- Licencia: MIT / Apache-2.0 (dual). Copyright: Hendrik Schröter
+- Texto completo: ver `licenses/deepfilternet-LICENSE.txt`
+- Las bibliotecas de Rust que incluye y sus licencias están en
+  `licenses/deepfilternet-dependencies.txt`.
+- El modelo DeepFilterNet3 va dentro del ejecutable, con la misma licencia.
+
+## Modelo de detección de voz
+
+`TranscriptorNative/Resources/silero-vad.mlmodelc` es **Silero VAD** v6.2.1
+convertido a Core ML por FluidInference.
+- Licencia: MIT
+- Copyright: Silero Team
+- Texto completo: ver `licenses/silero-vad-LICENSE.txt`
+
+## whisper.cpp
+
+La app incluye **whisper.cpp** 1.9.6 (con ggml) como `whisper.framework`, en la
+compilación `b5907` que publican sus autores.
+- Licencia: MIT
+- Copyright: The ggml authors
+- Texto completo: ver `licenses/whisper.cpp-LICENSE.txt`
+
+## Sparkle
+
+La app incluye **Sparkle** 2, que comprueba e instala las actualizaciones.
+- Licencia: MIT, con componentes externos bajo licencias propias
+- Copyright: Andy Matuschak, Elgato Systems, Kornel Lesiński, Mayur Pawashe y otros
+- Texto completo: ver `licenses/sparkle-LICENSE.txt`
 
 ## Componentes descargados en tiempo de ejecución (no redistribuidos)
 
-- **whisper.cpp** (ggerganov) — MIT. Se clona con `git clone` al instalar.
-- **FFmpeg** — instalado vía Homebrew por `DependencyManager`.
+- **FFmpeg** — opcional; se instala con Homebrew si el usuario lo pide.
 - **Modelos Whisper GGML** — descargados desde Hugging Face por la app.
+- **yt-dlp** — opcional; se instala con Homebrew si el usuario lo pide.
+- **Parakeet TDT 0.6B** v2 y v3 — modelos de NVIDIA, convertidos a Core ML por
+  FluidInference. Licencia **CC-BY-4.0**.
+- **Parakeet Ultra** y **Parakeet Redux** — modelos de moondream a partir de
+  Parakeet TDT 0.6B v3 de NVIDIA, convertidos a Core ML por FluidInference.
+  Licencia **CC-BY-4.0**.
+- **Cohere Transcribe 2.0** y **2.0 Nano** — modelos de Cohere y Cohere Labs,
+  convertidos a Core ML por FluidInference. Licencia **Apache 2.0**.
+- **Omnilingual ASR** (CTC 1B v2 y CTC 300M) — modelos de Meta para más de 1.600
+  idiomas. La app usa la conversión a Core ML de mahadegg en macOS 15 y la de
+  aufklarer en macOS 14, y los descarga de Hugging Face la primera vez que hacen
+  falta. Licencia **Apache 2.0**, también la lista de idiomas
+  (`github.com/facebookresearch/omnilingual-asr`).
+- **VoxLingua107 ECAPA** — modelo de SpeechBrain que reconoce el idioma hablado,
+  convertido a Core ML por ronyfadel. La app lo descarga de Hugging Face la
+  primera vez que detecta el idioma. Licencia **Apache 2.0**.
+- **Nemotron Speech Streaming 0.6B** (inglés) y **Nemotron 3.5 ASR Streaming
+  0.6B** (multilingüe) — modelos de NVIDIA, convertidos a Core ML por
+  FluidInference. El inglés usa la **NVIDIA Open Model License**
+  (`nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license`) y
+  el multilingüe, la **OpenMDW 1.1** (`openmdw.ai/license/1-1`).
+- **EmbeddingGemma 2** — modelo de Google para buscar por significado, convertido
+  a Core ML por FluidInference. La app lo descarga de Hugging Face si el usuario
+  lo pide. Licencia **Apache 2.0**.
+- **HTDemucs** (Demucs v4) — modelo para aislar la voz, convertido a Core ML por
+  dexxdean. La app lo descarga de `huggingface.co/dexxdean/htdemucs-coreml` la
+  primera vez que se usa.
+  - Copyright: Meta Platforms, Inc. and affiliates
+  - Licencia del código: MIT. Texto completo: ver `licenses/demucs-LICENSE.txt`
+  - **Nota sobre los pesos:** la conversión y la página de su autor
+    (`huggingface.co/adefossez/HTDemucs`) los publican como MIT. Antes se
+    ofrecían solo para investigación, y el autor no ha aclarado el cambio.
+    Conviene confirmarlo con él antes de un uso comercial.
+
+## Nombres de los idiomas
+
+Los nombres de los idiomas que macOS no conoce, en
+`TranscriptorNative/Resources/spoken-languages.tsv`, son los de referencia de la
+norma ISO 639-3, de SIL International (`iso639-3.sil.org`), sin cambios.
 
 ## Nota sobre licencias de terceros
 
@@ -60,15 +92,33 @@ issue en el repositorio.
 
 ## FluidAudio (identificación de hablantes)
 
-- Paquete Swift `FluidInference/FluidAudio` 0.17.x, enlazado en la aplicación.
+- Paquete Swift `FluidInference/FluidAudio` 0.18.8, enlazado en la aplicación.
   Licencia **Apache 2.0** (Copyright FluidInference). Incluye código de
-  fastcluster (BSD) y VBx (Apache 2.0); sus licencias están en
-  `ThirdPartyLicenses/` dentro del paquete.
+  fastcluster (BSD) y VBx (Apache 2.0). Textos completos: ver
+  `licenses/fluidaudio-LICENSE.txt` y `licenses/fluidaudio-dependencies.txt`.
 - Modelos Core ML de `FluidInference/speaker-diarization-coreml` (revisión
   fijada por FluidAudio), **no incluidos en la app**: se descargan de Hugging Face
   la primera vez que se identifican hablantes. Licencia **CC-BY-4.0**, derivados de
   pyannote `speaker-diarization-community-1`. Atribución: Plaquet y Bredin (2023,
   segmentación powerset), Wang et al. (2023, WeSpeaker), Landini et al. (2022, VBx).
+
+## FluidUse (separador de palabras)
+
+- `TranscriptorNative/Services/History/GemmaTokenizer.swift` deriva de
+  [FluidUse](https://github.com/FluidInference/FluidUse) (Copyright FluidInference),
+  licencia **Apache 2.0**, con otros nombres y sin acceso público. Texto
+  completo: ver `licenses/fluiduse-LICENSE.txt`.
+
+## Reglas de texto
+
+- **Abreviaturas** de `SentenceBoundary.swift`: elegidas de los datos de segmentación
+  de Unicode CLDR. Copyright © 1991-2026 Unicode, Inc. Licencia **Unicode License v3**.
+  Texto completo: ver `licenses/unicode-LICENSE.txt`.
+- **Frases que Whisper inventa** en `TextCleanupPreferences.swift`: elegidas de
+  «Whisper Hallucinations on Noise», de Sacha Arbonel
+  (`huggingface.co/datasets/sachaarbonel/whisper-hallucinations`), licencia **MIT**.
+  Texto completo: ver `licenses/whisper-hallucinations-LICENSE.txt`.
+- Las fuentes de cada regla están en `docs/text-rules.md`.
 
 ## Handy (inspiración del dictado)
 

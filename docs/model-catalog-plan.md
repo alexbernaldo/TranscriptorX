@@ -25,7 +25,6 @@ Rama: `feature/model-catalog` (creada desde `feature/tx-planes`, HEAD `cc67847`)
 2. ⛔ **No existe modo en vivo con whisper.cpp.** `RecordingController.swift:9` dice: «no live text while recording». Los subtítulos en vivo son una función **nueva**, y «mantén el modo en vivo de whisper.cpp como alternativa» no tiene sustrato. Sin Nemotron no habría subtítulos en vivo para idiomas fuera de sus 8.
 3. ⛔ **Nombres ya en uso con otro significado.** Hoy «Rápido» = `base`, «Preciso» = `small`/`medium` según tabla («Equilibrado» = small, «Profesional» = turbo, «Máxima Calidad» = large-v3). El prompt reasigna «Rápido» a Parakeet y «Preciso» a medium. Los usuarios con `base` verían cambiar el significado del nombre.
 4. **FluidAudio resuelto = 0.17.7** (`Package.resolved`), no 0.12.4. Los fuentes no están en ningún checkout local (el DerivedData del proyecto solo tiene Sparkle); hay que resolver paquetes para leer la API real antes de codificar (`StreamingNemotron*`, `AsrModels`, Ultra, Cohere).
-5. Los apuntes de análisis no se versionan.
 6. Estoy en `feature/tx-planes` con trabajo previo; la nueva rama parte de ahí.
 7. Tamaños: la UI actual usa cadenas fijas (`size: "1.6 GB"`). El prompt exige leerlos de manifiesto/disco: hay que quitar esas cadenas.
 8. No existe un test target con `ModelResolver`; `TranscriptorNativeTests/` tiene 3 ficheros XCTest.

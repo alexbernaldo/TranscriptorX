@@ -27,6 +27,12 @@ enum HistoryActions {
                                       action: { LibraryStore.shared.restore(ids) }))
     }
 
+    /// Opens it with the suggestion in the inspector.
+    static func suggestTitle(_ id: UUID) {
+        WorkspaceState.shared.open(document: id)
+        AIController.shared.run(.title, editorFromMenu: DocumentSessions.shared.session(for: id)?.editor)
+    }
+
     /// Archivo › Guardar como proyecto… (spec 6.15): native save panel with an accessory line.
     static func saveProject(_ id: UUID) {
         guard let transcription = LibraryStore.shared.document(id) else { return }
@@ -47,7 +53,7 @@ enum HistoryActions {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             do {
-                try await Task.detached { try ProjectPackage.save(transcription: transcription, to: url) }.value
+                try await ProjectPackage.save(transcription: transcription, to: url)
                 WorkspaceState.shared.showToast(ToastItem(icon: .success,
                     text: TXL.f("toast.projectSaved", "Proyecto guardado en %@", url.deletingLastPathComponent().lastPathComponent),
                     actionTitle: TXL.t("common.showInFinder", "Mostrar en Finder"),
@@ -81,6 +87,7 @@ struct HistoryContextMenu: View {
         let ids = targets
         if ids.count == 1 {
             Button(TXL.t("common.open", "Abrir")) { workspace.open(document: itemId) }
+            Button(TXL.t("ai.suggestTitle", "Sugerir título")) { HistoryActions.suggestTitle(itemId) }
             Button(TXL.t("history.export", "Exportar…")) { HistoryActions.export(ids) }
             Button(TXL.t("history.saveProject", "Guardar como proyecto…")) { HistoryActions.saveProject(itemId) }
             Button(TXL.t("history.showOriginal", "Mostrar archivo original en Finder")) {

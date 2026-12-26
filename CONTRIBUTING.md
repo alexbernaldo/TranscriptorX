@@ -5,16 +5,17 @@ documento: te ahorra que un PR vuelva atrás.
 
 ## Antes de empezar: la licencia
 
-Este proyecto usa la **PolyForm Noncommercial 1.0.0**. Puedes usar, estudiar y
-modificar el software libremente, siempre con fines no comerciales. No puedes
-venderlo ni usarlo dentro de un producto o servicio de pago.
+Este proyecto es de código abierto, con la licencia **Apache 2.0**. Puedes usarlo,
+estudiarlo, modificarlo y compartirlo si conservas la licencia y el aviso de
+copyright. Los componentes y modelos de terceros tienen las suyas
+(`THIRD_PARTY_NOTICES.md`).
 
 Al enviar un pull request confirmas que tu contribución se publica bajo esa
 misma licencia. Si no estás de acuerdo, no abras el PR.
 
 ## Requisitos
 
-- macOS 13 o superior.
+- macOS 14 o superior, en un Mac con Apple Silicon.
 - Xcode con las herramientas de línea de comandos (`xcode-select --install`).
 - `gh` (CLI de GitHub) solo si vas a descargar binarios desde el Release.
 
@@ -27,17 +28,16 @@ cd TranscriptorX
 
 ## Binarios del motor de audio
 
-Dos ejecutables van dentro de la aplicación pero **no** se versionan en git: el de
-separación de voces (`demucs-bundled`, ~120 MiB) supera el límite de 100 MiB por
-fichero de GitHub. Se distribuyen como assets del Release.
+El ejecutable de reducción de ruido (`deep-filter`) va dentro de la aplicación pero
+**no** se versiona en git. Se distribuye como asset del Release.
 
 ```bash
 bash scripts/fetch_binaries.sh
 ```
 
-Los deja en `TranscriptorNative/AudioEngine/lib/`, que es de donde Xcode los
-copia a la aplicación al compilar. Si prefieres compilarlos tú mismo, las
-instrucciones están en `TranscriptorNative/AudioEngine/README.md`.
+Lo deja en `TranscriptorNative/AudioEngine/lib/`, que es de donde Xcode lo copia a
+la aplicación al compilar. El modelo para aislar la voz lo descarga la propia
+aplicación la primera vez que se usa.
 
 ## Compilar
 
@@ -58,9 +58,15 @@ pulsa *Run*.
 ```bash
 # Toda clave de localización existe y tiene versión en español e inglés
 python3 scripts/check_localization.py
+
+# Abrir la app completa y medir cada pantalla (con una copia aislada: no toca tu historial ni tus ajustes)
+scripts/check_app.sh <etiqueta>
+
+# Medir calidad y rendimiento con la app abierta (guarda docs/bench/<etiqueta>/)
+scripts/acceptance.sh <etiqueta>
 ```
 
-Si el script falla, sûrrelo antes de continuar: es lo que garantiza que la
+Si el script falla, corrígelo antes de continuar: es lo que garantiza que la
 interfaz esté traducida.
 
 Revisa además:
@@ -83,7 +89,7 @@ TranscriptorNative/
   Services/       Transcripción, modelos, jobs, exportación, dependencias
   Models/         Tipos de dominio y preferencias
   Resources/      Catálogo de localización, assets, tema
-  AudioEngine/    Puente a Demucs/DeepFilterNet, binarios y scripts Python
+  AudioEngine/    Aislar la voz (Core ML) y reducir el ruido (DeepFilterNet)
 docs/             Documentación de diseño y UX
 scripts/          Utilidades (localización, descarga de binarios)
 licenses/         Textos de licencia de terceros

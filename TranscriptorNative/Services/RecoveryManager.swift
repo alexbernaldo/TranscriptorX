@@ -7,7 +7,7 @@ actor RecoveryManager {
     
     // MARK: - Paths
     
-    private let appSupportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    private nonisolated let appSupportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Transcriptor")
     
     private nonisolated var manifestsDir: URL {
@@ -161,6 +161,7 @@ actor RecoveryManager {
             // Delete temp audio file
             let tempURL = URL(fileURLWithPath: manifest.audioFilePath)
             try? FileManager.default.removeItem(at: tempURL)
+            RecordingCompanions.remove(of: tempURL)
         }
         
         // Remove manifest
@@ -237,6 +238,12 @@ actor RecoveryManager {
                 do {
                     try? FileManager.default.removeItem(at: recoveredURL)
                     try FileManager.default.moveItem(at: tempURL, to: recoveredURL)
+                    RecordingCompanions.move(from: tempURL, to: recoveredURL)
+                    do {
+                        try UnfinishedWAV.repair(recoveredURL)
+                    } catch {
+                        AppLogger.shared.logError(error, context: "Could not repair the recording", category: .recovery)
+                    }
                     
                     recoveredItems.append(RecoveredItem(
                         id: manifest.id,
@@ -315,6 +322,7 @@ actor RecoveryManager {
             try? deleteTranscriptionManifest(sessionId: manifest.id)
         }
         
+        RecordingCompanions.removeLeftovers(in: tempRecordingsDir, keeping: recoveredItems.compactMap(\.sourceAudioURL))
         return recoveredItems
     }
     
@@ -327,7 +335,7 @@ actor RecoveryManager {
             includingPropertiesForKeys: [.creationDateKey, .fileSizeKey]
         ) else { return [] }
         
-        for url in contents {
+        for url in contents where !RecordingCompanions.isCompanion(url) {
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                   let creationDate = attributes[.creationDate] as? Date else { continue }
             
@@ -351,6 +359,7 @@ actor RecoveryManager {
         let dest = recoveredDir.appendingPathComponent("pending_\(UUID().uuidString).\(url.pathExtension.isEmpty ? "wav" : url.pathExtension)")
         do {
             try FileManager.default.moveItem(at: url, to: dest)
+            RecordingCompanions.move(from: url, to: dest)
             return dest
         } catch {
             AppLogger.shared.logError(error, context: "storeRecordingForNextLaunch", category: .recovery)
@@ -361,7 +370,7 @@ actor RecoveryManager {
     /// Recordings saved on quit that have not been transcribed or discarded yet.
     nonisolated func pendingRecordings() -> [RecoveredItem] {
         let contents = (try? FileManager.default.contentsOfDirectory(at: recoveredDir, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        return contents.filter { $0.lastPathComponent.hasPrefix("pending_") }.map { url in
+        return contents.filter { $0.lastPathComponent.hasPrefix("pending_") && !RecordingCompanions.isCompanion($0) }.map { url in
             let date = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
             let id = UUID(uuidString: String(url.deletingPathExtension().lastPathComponent.dropFirst("pending_".count))) ?? UUID()
             return RecoveredItem(id: id, type: .audio, date: date, fileURL: url, duration: nil, partialText: nil)
@@ -373,6 +382,14 @@ actor RecoveryManager {
         guard url.lastPathComponent.hasPrefix("pending_") else { return }
         let dest = url.deletingLastPathComponent().appendingPathComponent("recovered_" + url.lastPathComponent.dropFirst("pending_".count))
         try? FileManager.default.moveItem(at: url, to: dest)
+    }
+
+    /// Deletes the original of a recording, only when it is in the folders of the app.
+    nonisolated func deleteRecording(_ url: URL) {
+        let folder = url.deletingLastPathComponent().standardizedFileURL.path
+        guard [tempRecordingsDir, recoveredDir].contains(where: { $0.standardizedFileURL.path == folder }) else { return }
+        try? FileManager.default.removeItem(at: url)
+        RecordingCompanions.remove(of: url)
     }
 
     /// Delete a recovered item

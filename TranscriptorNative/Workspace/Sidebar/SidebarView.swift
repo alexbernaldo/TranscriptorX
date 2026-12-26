@@ -18,7 +18,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !isEmpty || !library.query.isEmpty {
+            if !HistorySearch.isNative, !isEmpty || !library.query.isEmpty {
                 searchField
                     .padding(.horizontal, TX.Space.s12)
                     .padding(.top, TX.Space.s8)
@@ -27,14 +27,18 @@ struct SidebarView: View {
             content
             footer
         }
-        .background(sidebarBackground)
+        .background { sidebarBackground }
+        .modifier(HistorySearch(query: $library.query, focusToken: workspace.focusHistorySearchToken, onSubmit: openFirstResult))
         .txOnChange(of: workspace.focusHistorySearchToken) { _ in searchFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TXL.t("region.history", "Historial"))
     }
 
     @ViewBuilder private var sidebarBackground: some View {
-        if reduceTransparency {
+        if #available(macOS 26.0, *) {
+            // The system draws it.
+            EmptyView()
+        } else if reduceTransparency {
             TX.Colors.bgSidebarSolid.ignoresSafeArea()
         } else {
             TX.Colors.bgSidebarTint.ignoresSafeArea()
@@ -46,19 +50,21 @@ struct SidebarView: View {
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
+                .font(TX.Typography.secondary)
                 .foregroundStyle(TX.Colors.textTertiary)
                 .accessibilityHidden(true)
             TextField(TXL.t("history.search.placeholder", "Buscar"), text: $library.query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(TX.Typography.ui)
                 .focused($searchFocused)
                 .onSubmit { openFirstResult() }
                 .onExitCommand { library.query = ""; searchFocused = false }
                 .accessibilityLabel(TXL.t("history.search.a11y", "Buscar en el historial"))
             if !library.query.isEmpty {
                 Button { library.query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 12))
+                    Image(systemName: "xmark.circle.fill").font(TX.Typography.secondary)
+                        .frame(width: TX.Size.controlSmall, height: TX.Size.controlSmall)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(TX.Colors.textTertiary)
@@ -82,7 +88,7 @@ struct SidebarView: View {
         } else if isEmpty && library.state == .ready {
             VStack {
                 Text(TXL.t("history.empty", "Aquí aparecerán tus transcripciones"))
-                    .font(.system(size: 13))
+                    .font(TX.Typography.ui)
                     .foregroundStyle(TX.Colors.textSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, TX.Space.s16)
@@ -98,7 +104,7 @@ struct SidebarView: View {
     private var migrationState: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(TXL.t("history.migrating", "Actualizando el historial…"))
-                .font(.system(size: 13))
+                .font(TX.Typography.ui)
                 .foregroundStyle(TX.Colors.textSecondary)
             TXProgressLine(kind: .indeterminate)
             Spacer()
@@ -183,7 +189,7 @@ struct SidebarView: View {
                 if results.hits.isEmpty {
                     VStack(spacing: 8) {
                         Text(TXL.f("history.search.none", "Nada coincide con «%@»", results.query))
-                            .font(.system(size: 13))
+                            .font(TX.Typography.ui)
                             .foregroundStyle(TX.Colors.textSecondary)
                             .multilineTextAlignment(.center)
                         Button(TXL.t("history.search.clear", "Borrar búsqueda")) { library.query = "" }
@@ -195,7 +201,7 @@ struct SidebarView: View {
                     Text(TXL.f("history.search.count", "%@ en %@",
                                TXL.n("history.search.matches", "%d coincidencia", "%d coincidencias", results.totalMatches),
                                TXL.n("history.search.docs", "%d transcripción", "%d transcripciones", results.hits.count)))
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .font(TX.Typography.meta)
                         .foregroundStyle(TX.Colors.textTertiary)
                         .padding(.horizontal, TX.Space.s16)
                         .padding(.vertical, TX.Space.s8)
@@ -217,16 +223,29 @@ struct SidebarView: View {
     private var footer: some View {
         VStack(spacing: 0) {
             TXSeparator()
+            Button { workspace.route = .ask } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "text.magnifyingglass").font(TX.Typography.ui).frame(width: 16).accessibilityHidden(true)
+                    Text(TXL.t("ask.title", "Preguntar al historial")).font(TX.Typography.ui).lineLimit(1)
+                    Spacer()
+                }
+                .foregroundStyle(TX.Colors.textPrimary)
+                .padding(.horizontal, 8)
+                .frame(height: TX.Size.control)
+            }
+            .buttonStyle(TXRowButtonStyle(isSelected: workspace.route == .ask))
+            .padding(.horizontal, TX.Space.s8)
+            .padding(.top, 6)
             Button { workspace.showTrash() } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "trash").font(.system(size: 13)).frame(width: 16).accessibilityHidden(true)
+                    Image(systemName: "trash").font(TX.Typography.ui).frame(width: 16).accessibilityHidden(true)
                     Text(TXL.t("trash.title", "Eliminados recientemente"))
-                        .font(.system(size: 13))
+                        .font(TX.Typography.ui)
                         .lineLimit(1)
                     Spacer()
                     if !library.trash.isEmpty {
                         Text("\(library.trash.count)")
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .font(TX.Typography.meta)
                             .foregroundStyle(TX.Colors.textTertiary)
                     }
                 }
@@ -241,7 +260,7 @@ struct SidebarView: View {
 
             ModelStatusLine()
                 .padding(.horizontal, TX.Space.s16)
-                .padding(.vertical, 8)
+                .padding(.vertical, TX.Space.s8)
         }
     }
 
@@ -289,7 +308,7 @@ struct SidebarView: View {
         if flags.contains(.shift), let anchor = current.first {
             workspace.select(Set(order[min(anchor, index)...max(anchor, index)]))
         } else {
-            workspace.select([order[index]])
+            workspace.selectWithKeys([order[index]])
         }
         proxy.scrollTo(order[index])
     }
@@ -314,6 +333,28 @@ struct SidebarView: View {
         workspace.open(document: hit.id)
         // Jump to the first match and leave the editor's find bar open with the term.
         PendingFind.shared.request(document: hit.id, query: library.searchResults?.query ?? library.query)
+    }
+}
+
+/// The search field of the system, where it can be focused with ⇧⌘F.
+private struct HistorySearch: ViewModifier {
+    static var isNative: Bool { if #available(macOS 15.0, *) { return true } else { return false } }
+
+    @Binding var query: String
+    let focusToken: Int
+    let onSubmit: () -> Void
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .searchable(text: $query, placement: .sidebar, prompt: TXL.t("history.search.placeholder", "Buscar"))
+                .searchFocused($focused)
+                .onSubmit(of: .search, onSubmit)
+                .txOnChange(of: focusToken) { _ in focused = true }
+        } else {
+            content
+        }
     }
 }
 
@@ -344,12 +385,12 @@ struct QueueRow: View {
         HStack(alignment: .center, spacing: 8) {
             ZStack {
                 Image(systemName: job.source.systemImage)
-                    .font(.system(size: 13))
+                    .font(TX.Typography.ui)
                     .foregroundStyle(TX.Colors.textSecondary)
                     .opacity(hovering && canDrag ? 0 : 1)
                 if hovering && canDrag {
                     Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 11))
+                        .font(TX.Typography.meta)
                         .foregroundStyle(TX.Colors.textTertiary)
                 }
             }
@@ -358,7 +399,7 @@ struct QueueRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(p.title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(TX.Typography.uiMedium)
                         .foregroundStyle(TX.Colors.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -367,7 +408,7 @@ struct QueueRow: View {
                     }
                 }
                 Text(p.statusLine)
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(TX.Typography.meta)
                     .foregroundStyle(job.status == .failed ? TX.Colors.error : TX.Colors.textSecondary)
                     .lineLimit(1)
                 if let kind = p.progress {
@@ -465,33 +506,37 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: item.isLink ? "link" : "doc.text")
-                .font(.system(size: 13))
-                .foregroundStyle(TX.Colors.textSecondary)
-                .frame(width: 16)
-                .accessibilityHidden(true)
+            Group {
+                if let symbol = item.symbol { Image(systemName: symbol) } else { Color.clear }
+            }
+            .font(TX.Typography.ui)
+            .foregroundStyle(TX.Colors.textSecondary)
+            .frame(width: 16)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(item.title)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(TX.Typography.uiMedium)
                         .foregroundStyle(TX.Colors.textPrimary)
                         .lineLimit(1)
+                        // Recordings share how they start.
+                        .truncationMode(.middle)
+                        .help(item.title)
                     if isNew {
                         TXStatusTag(text: TXL.t("job.status.ready", "Lista"), kind: .success)
                             .transition(.opacity)
                     }
                 }
                 Text(item.metadataLine)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .tracking(0.2)
-                    .foregroundStyle(TX.Colors.textTertiary)
+                    .font(TX.Typography.meta)
+                    .foregroundStyle(isSelected ? TX.Colors.textSecondary : TX.Colors.textTertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             if item.hasFavorites {
                 Image(systemName: "star.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(TX.Colors.accentText)
+                    .font(TX.Typography.meta)
+                    .foregroundStyle(TX.Colors.textPrimary)
                     .accessibilityHidden(true)
             }
         }
@@ -502,7 +547,6 @@ struct HistoryRow: View {
                 .fill(isSelected ? (listFocused ? TX.Colors.selectionRow : TX.Colors.selectionRowInactive) : (hovering ? TX.Colors.bgHover : .clear))
         )
         .onHover { hovering = $0 }
-        .animation(TX.Motion.hover, value: hovering)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.accessibilityLabel + (item.hasFavorites ? ", " + TXL.t("a11y.hasFavorites", "con favoritos") : ""))
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
@@ -520,11 +564,11 @@ struct SearchResultRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(hit.item.title)
-                .font(.system(size: 13, weight: .medium))
+                .font(TX.Typography.uiMedium)
                 .foregroundStyle(TX.Colors.textPrimary)
                 .lineLimit(1)
             Text(highlighted)
-                .font(.system(size: 12))
+                .font(TX.Typography.secondary)
                 .foregroundStyle(TX.Colors.textSecondary)
                 .lineLimit(2)
         }
@@ -546,110 +590,65 @@ struct SearchResultRow: View {
         for r in hit.matchRanges {
             guard let lower = AttributedString.Index(r.lowerBound, within: a),
                   let upper = AttributedString.Index(r.upperBound, within: a) else { continue }
-            a[lower..<upper].font = .system(size: 12, weight: .semibold)
-            a[lower..<upper].foregroundColor = TX.Colors.accentText
+            a[lower..<upper].font = TX.Typography.secondaryMedium.font.weight(.semibold)
+            a[lower..<upper].foregroundColor = TX.Colors.textPrimary
         }
         return a
     }
 }
 
-/// «Modelo listo · medium» while a whisper process holds it, otherwise «Modelo en reposo».
-/// whisper-cli loads the model in each transcription and frees it when it finishes (spec 8.6 adapted).
-/// Pie de la barra lateral con estado en memoria y popover interactivo (spec 6.3).
+/// The model that is loading, working or kept ready. Nothing when there is none (spec 6.3).
 struct ModelStatusLine: View {
     @ObservedObject private var jobs = JobManager.shared
-    @State private var showingPopover = false
-
-    private var inUseId: String? { jobs.modelInUse }
-    private var inUseDescriptor: ModelDescriptor? { inUseId.flatMap { ModelCatalog.descriptor(id: $0) } }
-    private var inUseName: String {
-        guard let inUseId else { return TXL.t("model.memory.none", "Ningún modelo en memoria") }
-        return inUseDescriptor?.displayName ?? inUseId
-    }
-
-    private var statusLineText: String {
-        guard let job = jobs.currentJob else {
-            return TXL.t("model.memory.none", "Ningún modelo en memoria")
-        }
-        switch job.phase {
-        case .loadingModel:
-            return TXL.f("model.status.loading", "Cargando %@…", inUseName)
-        case .transcribing:
-            return TXL.f("model.status.ready", "Modelo listo · %@", inUseName)
-        default:
-            return TXL.t("model.memory.none", "Ningún modelo en memoria")
-        }
-    }
+    @ObservedObject private var memory = ModelMemoryManager.shared
+    @State private var showsDetails = false
 
     var body: some View {
-        Button {
-            showingPopover.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: inUseId == nil ? "circle.dashed" : "circle.fill")
-                    .font(.system(size: 9))
-                    .foregroundStyle(inUseId == nil ? TX.Colors.textTertiary : TX.Colors.purpleX)
-                    .accessibilityHidden(true)
-                Text(statusLineText)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(inUseId == nil ? TX.Colors.textTertiary : TX.Colors.textPrimary)
-                    .lineLimit(1)
-                Spacer()
+        if let id = jobs.modelInUse {
+            let text = status(of: ModelCatalog.descriptor(id: id)?.displayName ?? id)
+            Button { showsDetails.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "memorychip").accessibilityHidden(true)
+                    Text(text).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .font(TX.Typography.meta)
+                .foregroundStyle(TX.Colors.textSecondary)
+                .contentShape(Rectangle())
             }
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(statusLineText)
-        .popover(isPresented: $showingPopover, arrowEdge: .top) {
-            popoverContent
+            .buttonStyle(.plain)
+            .accessibilityLabel(text)
+            .popover(isPresented: $showsDetails, arrowEdge: .top) { details(of: id) }
         }
     }
 
-    private var popoverContent: some View {
+    private func status(of name: String) -> String {
+        if jobs.currentJob?.phase == .loadingModel { return TXL.f("model.status.loading", "Cargando %@…", name) }
+        return TXL.f("model.status.ready", "Modelo listo · %@", name)
+    }
+
+    private func details(of id: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(TXL.t("models.sidebar.detailsTitle", "Estado del modelo"))
-                .font(.system(size: 13, weight: .semibold))
+                .font(TX.Typography.uiSemibold)
                 .foregroundStyle(TX.Colors.textPrimary)
-
-            Divider()
-
-            if let id = inUseId {
-                let desc = inUseDescriptor
-                let name = desc?.displayName ?? id
-                let engine = desc?.engine.badge ?? "Whisper"
-                let compute = (desc?.capabilities.computeUnits == .neuralEngine) ? "Neural Engine" : "CPU"
-
-                infoRow(label: TXL.t("models.sidebar.model", "Modelo"), value: name)
-                infoRow(label: TXL.t("models.sidebar.engine", "Motor"), value: engine)
-                infoRow(label: TXL.t("models.sidebar.technicalId", "ID técnico"), value: id)
-                infoRow(label: TXL.t("models.sidebar.compute", "Unidades"), value: compute)
-                infoRow(label: TXL.t("models.sidebar.task", "Tarea"), value: TXL.t("models.task.files", "Archivos"))
-
-                Divider()
-
-                Button(TXL.t("models.memory.freeNow", "Liberar ahora")) {
-                    if let activeId = jobs.jobs.first(where: { $0.status == .processing })?.id {
-                        _ = jobs.cancel(jobId: activeId)
-                    }
-                    showingPopover = false
-                }
-                .buttonStyle(TXSecondaryButtonStyle())
-                .controlSize(.small)
-            } else {
-                Text(TXL.t("models.sidebar.noModelLoaded", "No hay ningún modelo cargado actualmente en memoria."))
-                    .font(.system(size: 12))
-                    .foregroundStyle(TX.Colors.textSecondary)
+            infoRow(label: TXL.t("models.sidebar.model", "Modelo"), value: ModelCatalog.descriptor(id: id)?.displayName ?? id)
+            if let descriptor = ModelCatalog.descriptor(id: id) {
+                infoRow(label: TXL.t("models.sidebar.engine", "Motor"), value: descriptor.engine.badge)
+                infoRow(label: TXL.t("models.sidebar.compute", "Unidades"), value: descriptor.capabilities.computeUnits.title)
             }
+            infoRow(label: TXL.t("models.sidebar.technicalId", "ID técnico"), value: id)
+            FreeMemoryButton()
         }
         .padding(14)
-        .frame(width: 250)
+        .frame(width: 280)
     }
 
     private func infoRow(label: String, value: String) -> some View {
         HStack {
-            Text(label).font(.system(size: 11)).foregroundStyle(TX.Colors.textSecondary)
+            Text(label).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
             Spacer()
-            Text(value).font(.system(size: 11, weight: .medium)).foregroundStyle(TX.Colors.textPrimary)
+            Text(value).font(TX.Typography.meta).foregroundStyle(TX.Colors.textPrimary)
         }
     }
 }

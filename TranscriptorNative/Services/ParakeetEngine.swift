@@ -46,13 +46,13 @@ actor ParakeetEngine {
         var errorDescription: String? {
             switch self {
             case .unsupportedModel(let id):
-                return "Modelo Parakeet no admitido: \(id)"
+                return TXL.f("engine.error.unsupportedModel", "La app no puede usar el modelo %@.", id)
             case .unsupportedPlatform(let reason):
                 return reason
             case .transcriptionFailed(let detail):
-                return "Fallo en la transcripción Parakeet: \(detail)"
+                return TXL.f("engine.error.failed", "La transcripción ha fallado: %@", detail)
             case .modelNotFound(let id):
-                return "El modelo \(id) no está descargado."
+                return TXL.f("engine.error.notDownloaded", "%@ no está descargado.", ModelCatalog.formattedName(for: id))
             }
         }
     }
@@ -60,11 +60,15 @@ actor ParakeetEngine {
     private var currentVersion: AsrModelVersion?
     private var currentModels: AsrModels?
     private var currentManager: AsrManager?
+    private var loading: (version: AsrModelVersion, task: Task<AsrModels, Error>)?
+
+    /// Los audios más cortos se transcriben desde la memoria, sin archivo intermedio.
+    private static let inMemoryLimit: TimeInterval = 60
 
     private init() {
         Task { @MainActor in
             ModelMemoryManager.shared.registerUnloadHandler { [weak self] in
-                await self?.cleanup()
+                await self?.cleanup(keeping: $0)
             }
         }
     }
@@ -104,7 +108,7 @@ actor ParakeetEngine {
         if version == .redux {
             let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
             guard major >= 15 else {
-                throw ParakeetError.unsupportedPlatform("Parakeet Redux requiere macOS 15 o superior.")
+                throw ParakeetError.unsupportedPlatform(TXL.t("error.mini.macos", "Mini necesita macOS 15 o posterior."))
             }
         }
     }
@@ -149,11 +153,17 @@ actor ParakeetEngine {
         guard isDownloaded(version: version) else {
             throw ParakeetError.modelNotFound(Self.modelId(for: version))
         }
+        // Puede que ya lo esté cargando otro: el atajo de dictado y la preparación, por ejemplo.
+        if let loading, loading.version == version {
+            _ = try await loading.task.value
+            if let currentManager, currentVersion == version { return currentManager }
+        }
         await cleanup()
-        let models = try await AsrModels.loadFromCache(
-            version: version,
-            progressHandler: handler
-        )
+        let task = Task { try await AsrModels.loadFromCache(version: version, progressHandler: handler) }
+        loading = (version, task)
+        defer { if loading?.version == version { loading = nil } }
+        let models = try await task.value
+        if let currentManager, currentVersion == version { return currentManager }
 
         let manager = AsrManager(config: .default, models: models)
         self.currentVersion = version
@@ -163,205 +173,126 @@ actor ParakeetEngine {
         return manager
     }
 
+    /// Carga el modelo y lo ejecuta una vez, para que el primer uso real no espere.
+    func prepare(_ modelId: String) async throws {
+        guard let version = Self.asrModelVersion(for: modelId) else { throw ParakeetError.unsupportedModel(modelId) }
+        guard currentVersion != version || currentManager == nil else { return }
+        let manager = try await loadManager(for: version)
+        _ = try await Self.transcribe(
+            [Float](repeating: 0, count: AudioLoader.speechSampleRate), with: manager, language: nil)
+    }
+
+    /// Parakeet rechaza los audios muy cortos: se completan con silencio hasta un segundo.
+    private static func transcribe(_ samples: [Float], with manager: AsrManager, language: Language?) async throws -> ASRResult {
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let missing = max(0, AudioLoader.speechSampleRate - samples.count)
+        return try await manager.transcribe(
+            samples + [Float](repeating: 0, count: missing), decoderState: &state, language: language)
+    }
+
     // MARK: - Transcripción
 
     func transcribe(
-        file: URL,
+        _ audio: PreparedAudio,
         modelId: String,
         settings: TranscriptionSettings,
-        preprocessOptions: AudioPreprocessor.Options = .default,
-        onProgress: @escaping (Double, String) -> Void,
+        onProgress: @escaping (Double) -> Void,
         onSegment: ((TranscriptionService.LiveSegment) -> Void)? = nil,
         onPhase: ((JobPhase) -> Void)? = nil
     ) async throws -> TranscriptionResult {
         guard let version = Self.asrModelVersion(for: modelId) else {
             throw ParakeetError.unsupportedModel(modelId)
         }
-
-        await ModelMemoryManager.shared.notifyModelInUse(modelId)
-
-        // Preprocesado de audio
-        let preprocessor = AudioPreprocessor.shared
-        preprocessor.resetCancellation()
-
-        var preprocessDetail: [String] = []
-        if preprocessOptions.denoise { preprocessDetail.append("DeepFilter") }
-        if preprocessOptions.isolateVoice { preprocessDetail.append("Demucs") }
-        onPhase?(.preprocessing(detail: preprocessDetail.isEmpty ? nil : preprocessDetail.joined(separator: " + ")))
-
-        let processedFile = try await preprocessor.process(
-            inputFile: file,
-            options: preprocessOptions,
-            onProgress: { p, s in
-                onProgress(p * 0.15, s)
-            }
-        )
-
-        defer {
-            if processedFile != file && processedFile.path != file.path {
-                try? FileManager.default.removeItem(at: processedFile)
-            }
-        }
+        let samples = audio.samples
 
         // Carga o reutilización del motor ASR
         onPhase?(.loadingModel)
-        onProgress(0.18, "Cargando motor Parakeet…")
-
-        let manager = try await loadManager(for: version) { fraction in
-            onProgress(0.18 + fraction * 0.12, "Preparando modelo…")
-        }
+        let manager = try await loadManager(for: version)
 
         onPhase?(.transcribing)
-        onProgress(0.30, "Transcribiendo con Parakeet…")
+        onProgress(0)
 
         // Tarea de escucha de progreso interno
         let progressTask = Task { [weak manager] in
             guard let manager else { return }
             do {
                 for try await p in await manager.transcriptionProgressStream {
-                    let overall = 0.30 + (p * 0.55)
-                    onProgress(overall, "Transcribiendo…")
+                    onProgress(p)
                 }
             } catch {}
         }
 
+        let terms = settings.terms
+        await manager.setCustomVocabulary(terms.map { CustomVocabularyTerm(text: $0) })
+
         // Ejecución de transcripción
-        var decoderState = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let asrLanguage: Language? = (settings.language != "auto" && !settings.language.isEmpty)
             ? Language(rawValue: settings.language)
             : nil
 
         let asrResult: ASRResult
         do {
-            asrResult = try await manager.transcribeDiskBacked(
-                processedFile,
-                decoderState: &decoderState,
-                language: asrLanguage
-            )
+            if Double(samples.count) < Self.inMemoryLimit * Double(AudioLoader.speechSampleRate) {
+                asrResult = try await Self.transcribe(samples, with: manager, language: asrLanguage)
+            } else {
+                var decoderState = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+                asrResult = try await manager.transcribeDiskBacked(audio.url, decoderState: &decoderState, language: asrLanguage)
+            }
         } catch {
             progressTask.cancel()
+            try Task.checkCancellation()
             throw ParakeetError.transcriptionFailed(error.localizedDescription)
         }
         progressTask.cancel()
 
-        onProgress(0.85, "Procesando texto y marcas de tiempo…")
-
-        // Segmentación y timestamps por palabra
-        var segments = buildSegments(from: asrResult)
+        // Palabras con tiempos, segunda escucha y segmentos
+        let spoken = asrLanguage?.rawValue ?? Self.detectLanguage(of: asrResult.text) ?? settings.language
+        let assembled = try await TranscriptAssembler.assemble(
+            Self.words(from: asrResult), audio: audio,
+            language: spoken, style: settings.transcriptStyle ?? .clean, terms: terms
+        ) { samples in
+            Self.words(from: try await Self.transcribe(samples, with: manager, language: asrLanguage))
+        }
+        let segments = assembled.segments
 
         // Notificación de segmentos en vivo si la UI escucha
         for seg in segments {
             onSegment?(TranscriptionService.LiveSegment(startTime: seg.startTime, endTime: seg.endTime, text: seg.text))
         }
 
-        // Diarización de hablantes si se ha solicitado
-        var speakerError: String? = nil
-        if settings.enableDiarization {
-            onPhase?(.detectingSpeakers(fraction: nil))
-            onProgress(0.88, "Identificando hablantes…")
-            do {
-                let turns = try await SpeakerDiarizationService.shared.diarize(file: processedFile) { p in
-                    if case .analysing(let frac) = p, let f = frac {
-                        onProgress(0.88 + f * 0.10, "Analizando hablantes…")
-                    }
-                }
-                segments = SpeakerAssignment.assign(segments, turns: turns)
-            } catch {
-                speakerError = error.localizedDescription
-                AppLogger.shared.logError(error, context: "Parakeet diarization failed", category: .transcription)
-            }
-        }
-
-        onProgress(1.0, "Completado")
-
         var result = TranscriptionResult(segments: segments, showTimestamps: true)
-        result.speakerDetectionError = speakerError
+        result.language = SpokenLanguages.base(spoken)
+        result.unheardSpans = assembled.unheard
         return result
     }
 
-    // MARK: - Construcción de segmentos
+    // MARK: - Palabras
 
-    private func buildSegments(from asrResult: ASRResult) -> [TranscriptionSegment] {
-        let rawTimings = asrResult.tokenTimings ?? []
-        let wordTimings = buildWordTimings(from: rawTimings)
-
-        guard !wordTimings.isEmpty else {
-            // Sin timestamps por palabra: generamos un único segmento con la duración completa
-            let trimmed = asrResult.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return [] }
-            return [
-                TranscriptionSegment(
-                    startTime: 0,
-                    endTime: max(0.1, asrResult.duration),
-                    text: trimmed,
-                    words: nil
-                )
-            ]
+    /// Cada palabra tiene la seguridad de su token menos seguro, sin contar la puntuación.
+    static func words(from result: ASRResult) -> [WordSentenceGrouping.TimedWord] {
+        let tokens = result.tokenTimings ?? []
+        let words = buildWordTimings(from: tokens)
+        guard !words.isEmpty else {
+            let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? [] : [.init(start: 0, end: max(0.1, result.duration), text: text)]
         }
-
-        // Agrupación en frases según puntuación (. ? !) o pausas de más de 1.2 segundos
-        var segments: [TranscriptionSegment] = []
-        var currentWords: [TranscriptionSegment.WordTimestamp] = []
-        var currentTokens: [String] = []
-
-        let sentenceTerminators: Set<Character> = [".", "?", "!", ";"]
-
-        for w in wordTimings {
-            let wordText = w.word.trimmingCharacters(in: .whitespaces)
-            guard !wordText.isEmpty else { continue }
-
-            // Si hay un silencio largo respecto al final de la palabra anterior, cerramos segmento
-            if let lastEnd = currentWords.last?.end, (w.startTime - lastEnd) > 1.2, !currentWords.isEmpty {
-                let segText = currentTokens.joined(separator: " ")
-                segments.append(TranscriptionSegment(
-                    startTime: currentWords.first?.start ?? 0,
-                    endTime: currentWords.last?.end ?? w.startTime,
-                    text: segText,
-                    words: currentWords
-                ))
-                currentWords = []
-                currentTokens = []
+        let spoken = tokens.filter { $0.token.contains { $0.isLetter || $0.isNumber } }
+        var next = 0
+        return words.map { word in
+            while next < spoken.count, spoken[next].startTime < word.startTime { next += 1 }
+            var confidence: Float?
+            while next < spoken.count, spoken[next].endTime <= word.endTime {
+                confidence = min(confidence ?? 1, spoken[next].confidence)
+                next += 1
             }
-
-            let wordTimestamp = TranscriptionSegment.WordTimestamp(
-                start: w.startTime,
-                end: w.endTime,
-                text: " " + wordText
-            )
-            currentWords.append(wordTimestamp)
-            currentTokens.append(wordText)
-
-            // Si la palabra termina en punto, cierre de interrogación o exclamación, cerramos frase
-            if let lastChar = wordText.last, sentenceTerminators.contains(lastChar), currentWords.count >= 3 {
-                let segText = currentTokens.joined(separator: " ")
-                segments.append(TranscriptionSegment(
-                    startTime: currentWords.first?.start ?? 0,
-                    endTime: currentWords.last?.end ?? w.endTime,
-                    text: segText,
-                    words: currentWords
-                ))
-                currentWords = []
-                currentTokens = []
-            }
+            return .init(start: word.startTime, end: word.endTime, text: word.word, confidence: confidence)
         }
-
-        // Segmento final sobrante
-        if !currentWords.isEmpty {
-            let segText = currentTokens.joined(separator: " ")
-            segments.append(TranscriptionSegment(
-                startTime: currentWords.first?.start ?? 0,
-                endTime: currentWords.last?.end ?? asrResult.duration,
-                text: segText,
-                words: currentWords
-            ))
-        }
-
-        return segments
     }
 
     // MARK: - Liberación de recursos
 
-    func cleanup() async {
+    func cleanup(keeping modelId: String? = nil) async {
+        if let currentVersion, let modelId, Self.modelId(for: currentVersion) == modelId { return }
         await currentManager?.cleanup()
         currentManager = nil
         currentModels = nil

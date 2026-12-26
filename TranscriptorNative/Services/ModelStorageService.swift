@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import FluidAudio
+import os
 
 /// Gestión unificada de almacenamiento, comprobación en disco y tamaños de modelos.
 /// Regla del prompt:
@@ -11,6 +12,17 @@ final class ModelStorageService: ObservableObject {
     @MainActor @Published private(set) var revision: Int = 0
 
     private let fileManager = FileManager.default
+
+    /// What was found on the disk. Looking for it reads hundreds of files, and the menus and the lists ask all the time.
+    private struct Found {
+        var installed: [String: Bool] = [:]
+        var sizes: [String: Int64] = [:]
+        /// A search that began before the last change is not kept.
+        var number = 0
+    }
+
+    private let found = OSAllocatedUnfairLock(initialState: Found())
+    private var observer: Any?
 
     private var whisperModelsDir: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -29,6 +41,7 @@ final class ModelStorageService: ObservableObject {
         "small": 466 * 1024 * 1024,
         "medium": 1536 * 1024 * 1024,
         "large-v3-turbo": 1638 * 1024 * 1024,
+        "distil-large-v3": 1519521155,
         "large-v2": 2969 * 1024 * 1024,
         "large-v3": 2969 * 1024 * 1024,
         "parakeet-tdt-0.6b-v3": 480 * 1024 * 1024,
@@ -37,11 +50,31 @@ final class ModelStorageService: ObservableObject {
         "parakeet-redux": 178 * 1024 * 1024,
         "nemotron-streaming-multilingual-0.6b": 620 * 1024 * 1024,
         "nemotron-streaming-en-0.6b": 620 * 1024 * 1024,
+        CohereEngine.nanoId: 509944000,
+        CohereEngine.fullId: 4341802089,
+        OmnilingualEngine.modelId: OmnilingualEngine.Version.current.remote.bytes,
     ]
 
-    private init() {}
+    private init() {
+        // The files can be changed in Finder.
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.forget() }
+    }
+
+    private func forget() {
+        found.withLock { $0 = Found(number: $0.number + 1) }
+    }
+
+    private func remembered<Value>(_ key: WritableKeyPath<Found, [String: Value]>, _ modelId: String, find: () -> Value) -> Value {
+        let (known, number) = found.withLock { ($0[keyPath: key][modelId], $0.number) }
+        if let known { return known }
+        let value = find()
+        found.withLock { if $0.number == number { $0[keyPath: key][modelId] = value } }
+        return value
+    }
 
     func notifyChanged() {
+        forget()
         Task { @MainActor in
             self.revision += 1
         }
@@ -64,11 +97,17 @@ final class ModelStorageService: ObservableObject {
         case .nemotron:
             return NemotronStreamingEngine.variantDirectories(modelId: modelId, chunkMs: ModelEngineSettings.nemotronChunkMs(for: modelId))
         case .cohere:
-            return []
+            return CohereEngine.model(for: modelId).map { [CohereEngine.directory(for: $0)] } ?? []
+        case .omnilingual:
+            return [OmnilingualEngine.directory()]
         }
     }
 
     nonisolated func isDownloaded(_ modelId: String) -> Bool {
+        remembered(\.installed, modelId) { isOnDisk(modelId) }
+    }
+
+    private func isOnDisk(_ modelId: String) -> Bool {
         guard let descriptor = ModelCatalog.descriptor(id: modelId) else { return false }
         switch descriptor.engine {
         case .whisper:
@@ -80,7 +119,9 @@ final class ModelStorageService: ObservableObject {
         case .nemotron:
             return NemotronStreamingEngine.installedVariant(modelId: modelId, chunkMs: ModelEngineSettings.nemotronChunkMs(for: modelId)) != nil
         case .cohere:
-            return false
+            return CohereEngine.isDownloaded(modelId)
+        case .omnilingual:
+            return OmnilingualEngine.isDownloaded
         }
     }
 
@@ -92,10 +133,7 @@ final class ModelStorageService: ObservableObject {
 
     nonisolated func sizeOnDisk(for modelId: String) -> Int64? {
         guard isDownloaded(modelId) else { return nil }
-        var total: Int64 = 0
-        for url in localURLs(for: modelId) {
-            total += diskUsage(of: url)
-        }
+        let total = remembered(\.sizes, modelId) { localURLs(for: modelId).reduce(0) { $0 + diskUsage(of: $1) } }
         return total > 0 ? total : nil
     }
 
@@ -121,15 +159,18 @@ final class ModelStorageService: ObservableObject {
     /// Si está descargado: bytes reales de disco (p. ej. "141 MB").
     /// Si NO está descargado: estimado del manifiesto con «≈» (p. ej. "≈ 142 MB").
     nonisolated func displaySize(for modelId: String) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useMB, .useGB]
-        formatter.countStyle = .file
-
         if let bytes = sizeOnDisk(for: modelId) {
+            let formatter = ByteCountFormatter()
+            formatter.allowedUnits = [.useMB, .useGB]
+            formatter.countStyle = .file
             return formatter.string(fromByteCount: bytes)
         }
-        let estimated = Self.manifestEstimates[modelId] ?? (500 * 1024 * 1024)
-        return "≈ " + formatter.string(fromByteCount: estimated)
+        return "≈ " + downloadSize(of: modelId)
+    }
+
+    /// For a button that downloads it.
+    nonisolated func downloadSize(of modelId: String) -> String {
+        TXFormat.bytes(Self.manifestEstimates[modelId] ?? (500 * 1024 * 1024))
     }
 
     nonisolated func totalStorageUsed() -> Int64 {

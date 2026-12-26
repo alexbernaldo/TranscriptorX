@@ -20,6 +20,8 @@ let configName = args[3]
 let output = URL(fileURLWithPath: args[4])
 
 var config = OfflineDiarizerConfig.default
+// As the app does: one speaker at a time, to attribute words.
+config.postProcessing.exclusiveSegments = true
 switch configName {
 case "default":
     break

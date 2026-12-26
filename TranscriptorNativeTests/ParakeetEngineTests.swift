@@ -34,7 +34,7 @@ final class ParakeetEngineTests: XCTestCase {
         let manager = ModelMemoryManager.shared
         var handlerRan = false
 
-        manager.registerUnloadHandler {
+        manager.registerUnloadHandler { _ in
             handlerRan = true
         }
 
@@ -92,7 +92,7 @@ final class ParakeetEndToEndTests: XCTestCase {
         s.language = "es"
         s.selectedModelId = "parakeet-tdt-0.6b-v3"
         let r = try await TranscriptionService.shared.transcribe(
-            file: URL(fileURLWithPath: wav), modelId: s.selectedModelId, settings: s, onProgress: { _, _ in })
+            file: URL(fileURLWithPath: wav), modelId: s.selectedModelId, settings: s, onProgress: { _ in })
         print("PARAKEET-RESULT: \(r.plainText)")
         XCTAssertFalse(r.plainText.isEmpty)
     }

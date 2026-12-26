@@ -7,7 +7,7 @@ a reference, before changing anything in the app. Nothing here is linked into th
 
 | Path | What it does |
 |---|---|
-| `Sources/DiarizationBench` | FluidAudio 0.17.7 offline diarizer (the app's engine), `default` (app settings) or `precise` (stepRatio 0.1, no minimum embedding segment). Writes raw turns as TSV, plus time and peak memory. |
+| `Sources/DiarizationBench` | FluidAudio 0.18.8 offline diarizer (the app's engine), `default` (app settings) or `precise` (stepRatio 0.1, no minimum embedding segment). Writes raw turns as TSV, plus time and peak memory. |
 | `speakrs-bench/` | speakrs (Rust, native Core ML), modes `coreml` (1 s step) and `coreml-fast` (2 s step). Same TSV output. |
 | `score.py` | DER / JER / purity / coverage of each TSV against a Zoom `transcript.vtt` (pyannote.metrics, 0.5 s collar, overlap excluded), and how each real person is split across labels. |
 | `assign_eval.py` | Ports `SpeakerAssignment.assign` and measures the share of transcript words that end up with the right speaker. |
@@ -39,7 +39,7 @@ In the app, `defaults write io.github.alexbernaldo.transcriptorx diagnostics.spe
 writes the raw turns of every transcription with speakers to
 `~/Library/Application Support/Transcriptor/diagnostics/`.
 
-## Results, 11 Oct 2026
+## Results, 11 Oct 2026 (FluidAudio 0.17.7)
 
 Recording: a Zoom meeting (92 min 39 s, 8 people, 87.5 min of speech).
 Reference: Zoom's own `transcript.vtt`, where each cue carries the participant whose

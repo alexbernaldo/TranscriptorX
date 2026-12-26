@@ -36,6 +36,9 @@ final class CLIServer {
         s.setEventHandler { [weak self] in
             let client = accept(self!.listenFD, nil, nil)
             guard client >= 0 else { return }
+            // Closing `tx` halfway must not kill the app with SIGPIPE.
+            var enabled: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
             self?.handle(client: client)
         }
         s.resume()
@@ -60,7 +63,7 @@ final class CLIServer {
             guard let data = self.readLine(fd: client),
                   let request = try? JSONDecoder().decode(CLIRequest.self, from: data) else {
                 self.send(CLIServerEvent(type: .error, jobId: nil, text: nil, percent: nil,
-                                         message: "Malformed request", payload: nil), to: client)
+                                         message: TXL.t("cli.error.request", "La petición no se entiende"), payload: nil), to: client)
                 close(client)
                 return
             }
@@ -68,6 +71,10 @@ final class CLIServer {
             case .transcribe:
                 // Keeps the fd open until the progress stream finishes.
                 self.dispatchTranscribe(request, client: client)
+            case .bench:
+                self.dispatchBench(request, client: client)
+            case .history:
+                self.dispatchHistory(request, client: client)
             default:
                 self.dispatch(request, client: client)
             }
@@ -105,41 +112,89 @@ final class CLIServer {
                 list = visible.map { "\($0.id)\t\($0.displayName)" }.joined(separator: "\n")
             } else {
                 let lines = visible.map { m in
-                    let status = ModelStorageService.shared.isDownloaded(m.id) ? "Descargado" : "No descargado"
+                    let status = ModelStorageService.shared.isDownloaded(m.id) ? TXL.t("models.downloaded", "Descargado") : TXL.t("cli.models.notDownloaded", "No descargado")
                     return "\(m.displayName)\t\(m.id)\t\(m.engine.badge)\t\(status)\t\(ModelStorageService.shared.displaySize(for: m.id))"
                 }
-                list = (["Nombre\tID técnico\tMotor\tEstado\tTamaño"] + lines).joined(separator: "\n")
+                list = ([TXL.t("cli.models.header", "Nombre\tID técnico\tMotor\tEstado\tTamaño")] + lines).joined(separator: "\n")
             }
             send(CLIServerEvent(type: .models, jobId: nil, text: nil, percent: nil,
                                 message: nil, payload: list), to: client)
-        case .transcribe:
+        case .transcribe, .bench, .history:
             break
         }
         close(client)
+    }
+
+    private func sendError(_ message: String, to client: Int32) {
+        send(CLIServerEvent(type: .error, jobId: nil, text: nil, percent: nil,
+                            message: message, payload: nil), to: client)
+        close(client)
+    }
+
+    /// Settings of a request, or nil when it names an unknown model.
+    private func makeSettings(for req: CLIRequest) -> TranscriptionSettings? {
+        var settings = TranscriptionSettings.default
+        if let lang = req.language { settings.language = SpokenLanguages.base(lang) ?? "auto" }
+        guard let rawModel = req.model?.lowercased() else { return settings }
+        if rawModel == ModelSelection.autoToken || rawModel.hasPrefix("autom") {
+            settings.selectedModelId = ModelSelection.autoToken
+        } else if let matched = ModelCatalog.descriptor(matching: rawModel) {
+            settings.selectedModelId = matched.id
+        } else {
+            return nil
+        }
+        return settings
+    }
+
+    /// What an agent asks through `tx mcp`. It only reads, and only when the user has turned it on.
+    private func dispatchHistory(_ req: CLIRequest, client: Int32) {
+        guard HistoryTools.isOn else {
+            return sendError(TXL.t("mcp.off", "El acceso de agentes está apagado. Actívalo en Transcriptor X › Ajustes › Automatización."), to: client)
+        }
+        Task {
+            do {
+                let text = try await HistoryTools.run(req.tool ?? "", req.arguments ?? [:])
+                send(CLIServerEvent(type: .history, jobId: nil, text: nil, percent: nil, message: nil, payload: text), to: client)
+                close(client)
+            } catch { sendError(error.localizedDescription, to: client) }
+        }
+    }
+
+    private func dispatchBench(_ req: CLIRequest, client: Int32) {
+        guard let path = req.paths.first, req.paths.count == 1 else {
+            return sendError(TXL.t("cli.error.oneFile", "Indica un solo archivo de audio o vídeo."), to: client)
+        }
+        let file = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        guard FileInputService.isSupported(file), FileManager.default.fileExists(atPath: file.path) else {
+            return sendError(TXL.f("cli.error.unsupported", "No es un archivo de audio o vídeo admitido: %@", path), to: client)
+        }
+        guard var settings = makeSettings(for: req) else {
+            return sendError(TXL.f("cli.error.unknownModel", "No existe el modelo %@. «tx models» los muestra todos.", req.model ?? ""), to: client)
+        }
+        settings.enableDiarization = req.speakers == true
+        Task { [settings] in
+            do {
+                let (report, text) = try await BenchRunner.run(file: file, settings: settings)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let payload = String(decoding: try encoder.encode(report), as: UTF8.self)
+                send(CLIServerEvent(type: .bench, jobId: nil, text: text, percent: nil,
+                                    message: nil, payload: payload), to: client)
+                close(client)
+            } catch {
+                sendError(error.localizedDescription, to: client)
+            }
+        }
     }
 
     private func dispatchTranscribe(_ req: CLIRequest, client: Int32) {
         let urls = req.paths.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             .filter { FileInputService.isSupported($0) }
         guard !urls.isEmpty else {
-            send(CLIServerEvent(type: .error, jobId: nil, text: nil, percent: nil,
-                                message: "No supported audio or video files found.", payload: nil), to: client)
-            close(client)
-            return
+            return sendError(TXL.t("cli.error.noFiles", "No hay ningún archivo de audio o vídeo admitido."), to: client)
         }
-        var settings = TranscriptionSettings.default
-        if let lang = req.language { settings.language = lang }
-        if let rawModel = req.model {
-            if rawModel.lowercased() == ModelSelection.autoToken || rawModel.lowercased().hasPrefix("autom") {
-                settings.selectedModelId = ModelSelection.autoToken
-            } else if let matched = ModelCatalog.descriptor(matching: rawModel) {
-                settings.selectedModelId = matched.id
-            } else {
-                send(CLIServerEvent(type: .error, jobId: nil, text: nil, percent: nil,
-                                    message: "Unknown model: \(rawModel). Run `tx models` to list them.", payload: nil), to: client)
-                close(client)
-                return
-            }
+        guard let settings = makeSettings(for: req) else {
+            return sendError(TXL.f("cli.error.unknownModel", "No existe el modelo %@. «tx models» los muestra todos.", req.model ?? ""), to: client)
         }
 
         DispatchQueue.main.async { [weak self] in
@@ -149,7 +204,7 @@ final class CLIServer {
                 settings: settings
             )
             self.send(CLIServerEvent(type: .accepted, jobId: ids.first, text: nil, percent: 0,
-                                     message: nil, payload: "\(ids.count) job(s) enqueued"), to: client)
+                                     message: nil, payload: TXL.n("cli.enqueued", "%d archivo en la cola", "%d archivos en la cola", ids.count)), to: client)
             guard let lastId = ids.last else { close(client); return }
             self.stream(lastId: lastId, client: client)
         }

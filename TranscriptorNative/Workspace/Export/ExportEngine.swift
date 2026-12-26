@@ -62,6 +62,12 @@ enum ExportKind: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Its preview is a picture of the first page.
+    var isPage: Bool { self == .pdf || self == .docx || self == .html }
+
+    /// It can be pasted instead of saved.
+    var isPlainText: Bool { !isPage && self != .project && self != .avid }
+
     var needsTimedSegments: Bool { self == .srt || self == .vtt || self == .avid }
 
     var legacyFormat: ExportFormat? {
@@ -91,20 +97,60 @@ struct ExportKindOptions: Codable, Equatable {
     var useMilliseconds = false
     var showEndTimestamp = false
     var fps = 25
+    var paragraphBreaks = true
 
     enum Option {
-        case style, grouping, speakerNames, favoritesOnly, timestamps, milliseconds, endTimestamp, fps
+        case style, grouping, speakerNames, favoritesOnly, timestamps, milliseconds, endTimestamp, fps, paragraphs
     }
 
     static func available(for kind: ExportKind) -> [Option] {
         switch kind {
-        case .txt, .md: return [.style, .grouping, .speakerNames, .favoritesOnly, .timestamps, .milliseconds, .endTimestamp]
+        case .txt, .md: return [.style, .grouping, .speakerNames, .favoritesOnly, .timestamps, .milliseconds, .endTimestamp, .paragraphs]
         case .docx, .html, .json, .pdf: return [.favoritesOnly]
         case .csv: return [.favoritesOnly, .timestamps]
         case .srt, .vtt: return [.speakerNames, .favoritesOnly]
         case .avid: return [.favoritesOnly, .fps]
         case .project: return []
         }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case style, grouping, showSpeakerNames, favoritesOnly, includeTimestamps, useMilliseconds, showEndTimestamp, fps, paragraphBreaks
+    }
+
+    init(
+        style: ExportStyle = .segments,
+        grouping: ExportGroupingPreference = .none,
+        showSpeakerNames: Bool = true,
+        favoritesOnly: Bool = false,
+        includeTimestamps: Bool = true,
+        useMilliseconds: Bool = false,
+        showEndTimestamp: Bool = false,
+        fps: Int = 25,
+        paragraphBreaks: Bool = true
+    ) {
+        self.style = style
+        self.grouping = grouping
+        self.showSpeakerNames = showSpeakerNames
+        self.favoritesOnly = favoritesOnly
+        self.includeTimestamps = includeTimestamps
+        self.useMilliseconds = useMilliseconds
+        self.showEndTimestamp = showEndTimestamp
+        self.fps = fps
+        self.paragraphBreaks = paragraphBreaks
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.style = try container.decodeIfPresent(ExportStyle.self, forKey: .style) ?? .segments
+        self.grouping = try container.decodeIfPresent(ExportGroupingPreference.self, forKey: .grouping) ?? .none
+        self.showSpeakerNames = try container.decodeIfPresent(Bool.self, forKey: .showSpeakerNames) ?? true
+        self.favoritesOnly = try container.decodeIfPresent(Bool.self, forKey: .favoritesOnly) ?? false
+        self.includeTimestamps = try container.decodeIfPresent(Bool.self, forKey: .includeTimestamps) ?? true
+        self.useMilliseconds = try container.decodeIfPresent(Bool.self, forKey: .useMilliseconds) ?? false
+        self.showEndTimestamp = try container.decodeIfPresent(Bool.self, forKey: .showEndTimestamp) ?? false
+        self.fps = try container.decodeIfPresent(Int.self, forKey: .fps) ?? 25
+        self.paragraphBreaks = try container.decodeIfPresent(Bool.self, forKey: .paragraphBreaks) ?? true
     }
 
     // Remembered per format (spec 6.16 «Las opciones se recuerdan para cada formato»).
@@ -128,7 +174,7 @@ struct ExportKindOptions: Codable, Equatable {
         for option in Self.available(for: kind) {
             switch option {
             case .favoritesOnly where favoritesOnly: parts.append(TXL.t("export.opt.favoritesOnly", "Solo favoritos"))
-            case .timestamps: parts.append(includeTimestamps ? TXL.t("export.summary.timestamps", "con timestamps") : TXL.t("export.summary.noTimestamps", "sin timestamps"))
+            case .timestamps: parts.append(includeTimestamps ? TXL.t("export.summary.timestamps", "con tiempos") : TXL.t("export.summary.noTimestamps", "sin tiempos"))
             case .speakerNames where !showSpeakerNames: parts.append(TXL.t("export.summary.noSpeakers", "sin hablantes"))
             case .fps: parts.append("\(fps) fps")
             default: break
@@ -155,7 +201,9 @@ enum ExportFailure: LocalizedError {
 /// Writes one transcription in one format. Generators are the existing ones.
 @MainActor
 enum ExportEngine {
-    static func data(for t: Transcription, kind: ExportKind, options o: ExportKindOptions) async throws -> Data {
+    static func data(for t: Transcription, kind: ExportKind, options o: ExportKindOptions, textLanguage: String? = nil) async throws -> Data {
+        let targetLang = (textLanguage?.isEmpty == false) ? textLanguage : nil
+        let t = targetLang.map { t.translated(to: $0) } ?? t
         let settings = QuickSettingsModel.defaultSettings()
         var docOptions = ExportDocument.ExportOptions()
         docOptions.style = o.style
@@ -166,6 +214,7 @@ enum ExportEngine {
         docOptions.showSpeakerNames = o.showSpeakerNames
         docOptions.favoritesOnly = o.favoritesOnly
         docOptions.fps = o.fps
+        docOptions.paragraphBreaks = o.paragraphBreaks
         var settingsForDoc = settings
         settingsForDoc.language = t.language
         let document = ExportDocument.from(transcription: t, result: nil, settings: settingsForDoc,
@@ -188,20 +237,22 @@ enum ExportEngine {
         case .html:
             return try HTMLExportGenerator().generate(from: document)
         case .docx:
-            return try DOCXExportGenerator().generate(from: document)
+            return try await DOCXExportGenerator().generate(from: document)
         case .json:
             return try JSONExportGenerator().generate(from: document)
         case .avid:
             return try AvidExportGenerator(fps: o.fps).generate(from: document)
         case .pdf:
-            return try await PDFExportGenerator().generate(from: document)
+            return try PDFExportGenerator().generate(from: document)
         case .project:
             throw ExportFailure.noContent
         }
     }
 
     /// Writes to `folder`, never overwriting: «Nombre 2.srt» if the name exists.
-    static func write(_ t: Transcription, kind: ExportKind, options: ExportKindOptions, folder: URL, baseName: String) async throws -> URL {
+    static func write(_ t: Transcription, kind: ExportKind, options: ExportKindOptions, folder: URL, baseName: String, textLanguage: String? = nil) async throws -> URL {
+        let targetLang = (textLanguage?.isEmpty == false) ? textLanguage : nil
+        let t = targetLang.map { t.translated(to: $0) } ?? t
         let safe = baseName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         var url = folder.appendingPathComponent(safe).appendingPathExtension(kind.fileExtension)
         var n = 2
@@ -213,8 +264,7 @@ enum ExportEngine {
             throw ExportFailure.writeFailed(TXL.f("export.error.permission", "No se pudo guardar en %@. No hay permiso de escritura en esa carpeta.", folder.lastPathComponent))
         }
         if kind == .project {
-            let target = url
-            try await Task.detached { try ProjectPackage.save(transcription: t, to: target) }.value
+            try await ProjectPackage.save(transcription: t, to: url)
             return url
         }
         let data = try await data(for: t, kind: kind, options: options)

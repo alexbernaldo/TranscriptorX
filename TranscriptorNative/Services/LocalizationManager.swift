@@ -18,13 +18,19 @@ final class LocalizationManager: ObservableObject {
         case AppLanguage.es.rawValue:
             self.appLanguage = .es
         case "system":
-            let preferred = Locale.preferredLanguages.first?.lowercased() ?? ""
-            self.appLanguage = preferred.hasPrefix("es") ? .es : .en
+            self.appLanguage = Self.languageOfTheMac == "es" ? .es : .en
             defaults.set(self.appLanguage.rawValue, forKey: uiLanguageKey)
         default:
+            // English until the wizard asks.
             self.appLanguage = .en
-            defaults.set(self.appLanguage.rawValue, forKey: uiLanguageKey)
         }
+        tellSystem()
+    }
+
+    /// `Locale.preferredLanguages` has the one of the app.
+    nonisolated static var languageOfTheMac: String? {
+        let languages = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String]
+        return languages?.first.map { String($0.prefix(2)).lowercased() }
     }
 
     var locale: Locale {
@@ -32,28 +38,14 @@ final class LocalizationManager: ObservableObject {
     }
 
     func setLanguage(_ language: AppLanguage) {
-        guard language != appLanguage else { return }
-        appLanguage = language
+        if language != appLanguage { appLanguage = language }
         defaults.set(language.rawValue, forKey: uiLanguageKey)
+        tellSystem()
     }
 
-    func text(_ key: String, fallback: String) -> String {
-        // Resolve explicitly from the selected language bundle to avoid
-        // stale lookups when switching language at runtime.
-        if let path = Bundle.main.path(forResource: appLanguage.localeIdentifier, ofType: "lproj"),
-           let langBundle = Bundle(path: path) {
-            let value = langBundle.localizedString(forKey: key, value: nil, table: nil)
-            if value != key {
-                return value
-            }
-        }
-
-        // Fallback to main bundle (covers Base localization entries).
-        let mainValue = Bundle.main.localizedString(forKey: key, value: nil, table: nil)
-        if mainValue != key {
-            return mainValue
-        }
-
-        return fallback
+    /// macOS writes the standard menus and panels of the app in the same language, from the next launch.
+    private func tellSystem() {
+        defaults.set([appLanguage.rawValue], forKey: "AppleLanguages")
     }
+
 }

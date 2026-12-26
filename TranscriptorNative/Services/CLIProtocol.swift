@@ -1,7 +1,9 @@
 import Foundation
 
 enum CLICommand: String, Codable {
-    case transcribe, models, version
+    case transcribe, models, version, bench
+    /// A tool of `tx mcp`.
+    case history
 }
 
 struct CLIRequest: Codable {
@@ -16,10 +18,15 @@ struct CLIRequest: Codable {
     var saveToHistory: Bool?
     /// `tx models --plain`: una línea «id<TAB>nombre» por modelo (formato de versiones anteriores).
     var plain: Bool?
+    /// `tx bench --speakers`: also identifies speakers.
+    var speakers: Bool?
+    /// `history`: the tool and what it receives.
+    var tool: String?
+    var arguments: [String: String]?
 }
 
 enum CLIEventType: String, Codable {
-    case accepted, partial, progress, completed, failed, models, version, error
+    case accepted, partial, progress, completed, failed, models, version, bench, error, history
 }
 
 struct CLIServerEvent: Codable {

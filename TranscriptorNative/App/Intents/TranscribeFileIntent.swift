@@ -5,7 +5,7 @@ import Foundation
 
 struct ModelAppEntity: AppEntity {
     static var defaultQuery = ModelAppEntityQuery()
-    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Modelo de transcripción")
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Transcription model")
 
     var id: String
     var name: String
@@ -41,7 +41,7 @@ struct TranscribeFileIntent: AppIntent {
     @Parameter(title: "Audio or video file")
     var file: IntentFile
 
-    @Parameter(title: "Modelo de transcripción")
+    @Parameter(title: "Transcription model")
     var model: ModelAppEntity?
 
     static var openAppWhenRun: Bool = false
@@ -56,6 +56,7 @@ struct TranscribeFileIntent: AppIntent {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("intent_\(UUID().uuidString).\(ext.isEmpty ? "m4a" : ext)")
         try data.write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
 
         guard FileInputService.isSupported(tmp) else {
             throw $file.needsValueError("Unsupported media type.")
@@ -67,14 +68,9 @@ struct TranscribeFileIntent: AppIntent {
         settings = ModelSelection.prepare(settings, task: .files).settings
         let chosenModelId = settings.selectedModelId
 
-        let preprocessOptions = AudioPreprocessor.Options(
-            isolateVoice: settings.isolateVoice, denoise: settings.deepfilter,
-            normalize: settings.normalize, useVAD: settings.useVAD)
         let result = try await TranscriptionService.shared.transcribe(
             file: tmp, modelId: chosenModelId, settings: settings,
-            preprocessOptions: preprocessOptions, onProgress: { _, _ in },
-            onSegment: { _ in })
-        try? FileManager.default.removeItem(at: tmp)
+            onProgress: { _ in })
         return .result(value: result.plainText)
     }
 }
@@ -82,8 +78,8 @@ struct TranscribeFileIntent: AppIntent {
 // MARK: - Intención: Obtener modelos disponibles
 
 struct GetAvailableModelsIntent: AppIntent {
-    static var title: LocalizedStringResource = "Obtener modelos disponibles"
-    static var description = IntentDescription("Devuelve la lista de modelos de transcripción con su nombre de interfaz e identificador técnico.")
+    static var title: LocalizedStringResource = "Get available models"
+    static var description = IntentDescription("Returns the transcription models, with their name in the app and their technical ID.")
 
     static var openAppWhenRun: Bool = false
 
@@ -93,5 +89,31 @@ struct GetAvailableModelsIntent: AppIntent {
             ModelAppEntity(id: $0.id, name: $0.displayName)
         }
         return .result(value: entities)
+    }
+}
+
+// MARK: - History
+
+struct GetLastTranscriptionIntent: AppIntent {
+    static var title: LocalizedStringResource = "Get last transcription"
+    static var description = IntentDescription("Returns the last transcription of the history, with its notes, as Markdown.")
+    static var openAppWhenRun: Bool = false
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        guard let id = TranscriptionStorage.shared.loadItems().first?.id, let document = TranscriptionStorage.shared.find(id: id) else { return .result(value: "") }
+        return .result(value: NotesDestination.file(for: document, withTranscript: true))
+    }
+}
+
+struct SearchHistoryIntent: AppIntent {
+    static var title: LocalizedStringResource = "Search in the history"
+    static var description = IntentDescription("Returns the parts of your transcriptions that a question is about, with their title and time.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Question")
+    var question: String
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: try await PassageSearch.shared.find(question).map(\.asText).joined(separator: "\n\n"))
     }
 }

@@ -3,23 +3,29 @@ import UniformTypeIdentifiers
 
 /// Unified toolbar (spec 4.2): sidebar button (system), title/subtitle, Nueva, Exportar, Inspector, Ajustes.
 /// Grabar lives in the centre of Inicio, next to the other ways to start.
-struct MainToolbar: CustomizableToolbarContent {
-    var body: some CustomizableToolbarContent {
-        ToolbarItem(id: "selection", placement: .primaryAction, showsByDefault: true) {
-            SelectionActions()
+struct MainToolbar: ToolbarContent {
+    let selectedDocuments: Int
+
+    var body: some ToolbarContent {
+        if selectedDocuments > 1 {
+            ToolbarItem(placement: .primaryAction) { SelectionActions() }
+            GroupSpace()
         }
-        ToolbarItem(id: "new", placement: .primaryAction, showsByDefault: true) {
-            NewToolbarButton()
-        }
-        ToolbarItem(id: "export", placement: .primaryAction, showsByDefault: true) {
+        ToolbarItem(placement: .primaryAction) { NewToolbarButton() }
+        GroupSpace()
+        ToolbarItemGroup(placement: .primaryAction) {
             ExportToolbarButton()
-        }
-        ToolbarItem(id: "inspector", placement: .primaryAction, showsByDefault: true) {
             InspectorToolbarButton()
         }
-        ToolbarItem(id: "settings", placement: .primaryAction, showsByDefault: true) {
-            SettingsToolbarButton()
-        }
+        GroupSpace()
+        ToolbarItem(placement: .primaryAction) { SettingsToolbarButton() }
+    }
+}
+
+/// Splits the buttons by what they do, where the system draws the groups.
+private struct GroupSpace: ToolbarContent {
+    var body: some ToolbarContent {
+        if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
     }
 }
 

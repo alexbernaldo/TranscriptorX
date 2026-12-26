@@ -81,90 +81,6 @@ enum RecordingState: Equatable {
         return false
     }
     
-    // MARK: - UI Display
-    
-    var displayText: String {
-        switch self {
-        case .idle:
-            return localizedState("Listo para grabar", "Ready to record")
-        case .requestingPermission:
-            return localizedState("Solicitando permisos...", "Requesting permissions...")
-        case .preparingAudio:
-            return localizedState("Preparando audio...", "Preparing audio...")
-        case .initializingCapture:
-            return localizedState("Iniciando captura...", "Initializing capture...")
-        case .recording(let duration):
-            return formatDuration(duration)
-        case .paused(let duration):
-            return localizedState("Pausado · \(formatDuration(duration))", "Paused · \(formatDuration(duration))")
-        case .stopping:
-            return localizedState("Finalizando...", "Stopping...")
-        case .saving:
-            return localizedState("Guardando...", "Saving...")
-        case .completed(_, let duration):
-            return localizedState(
-                "Grabación lista · \(formatDuration(duration))",
-                "Recording ready · \(formatDuration(duration))"
-            )
-        case .failed(let error):
-            return error.userMessage
-        case .cancelled:
-            return localizedState("Cancelado", "Cancelled")
-        }
-    }
-    
-    var statusIcon: String {
-        switch self {
-        case .idle, .cancelled:
-            return "mic.fill"
-        case .requestingPermission, .preparingAudio, .initializingCapture:
-            return "hourglass"
-        case .recording:
-            return "record.circle"
-        case .paused:
-            return "pause.circle"
-        case .stopping, .saving:
-            return "hourglass"
-        case .completed:
-            return "checkmark.circle.fill"
-        case .failed:
-            return "exclamationmark.triangle.fill"
-        }
-    }
-    
-    var showsSpinner: Bool {
-        switch self {
-        case .requestingPermission, .preparingAudio, .initializingCapture, .stopping, .saving:
-            return true
-        default:
-            return false
-        }
-    }
-    
-    var accentColor: String {
-        switch self {
-        case .idle, .cancelled:
-            return "secondary"
-        case .requestingPermission, .preparingAudio, .initializingCapture:
-            return "orange"
-        case .recording:
-            return "red"
-        case .paused:
-            return "yellow"
-        case .stopping, .saving:
-            return "blue"
-        case .completed:
-            return "green"
-        case .failed:
-            return "red"
-        }
-    }
-    
-    private func formatDuration(_ duration: TimeInterval) -> String {
-        let minutes = Int(duration) / 60
-        let seconds = Int(duration) % 60
-        return String(format: "%02d:%02d", minutes, seconds)
-    }
 }
 
 // MARK: - Recording Error
@@ -187,7 +103,7 @@ enum RecordingError: LocalizedError, Equatable {
         switch self {
         case .permissionDenied:
             return localizedState(
-                "Permiso denegado. Actívalo en Preferencias del Sistema.",
+                "Permiso denegado. Actívalo en Ajustes del Sistema.",
                 "Permission denied. Enable it in System Settings."
             )
         case .noMicrophoneAvailable:
