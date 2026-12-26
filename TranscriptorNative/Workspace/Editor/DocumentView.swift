@@ -201,7 +201,8 @@ struct DocumentContent: View {
                             proxy.scrollTo(request.id, anchor: request.anchor)
                         }
                     }
-                    .onReceive(editor.playing.$id.removeDuplicates()) { id in followPlayback(id, proxy: proxy) }
+                    // After the change: scrolling during it draws the list with the sentence of before.
+                    .onReceive(editor.playing.$id.removeDuplicates().receive(on: DispatchQueue.main)) { id in followPlayback(id, proxy: proxy) }
                     .onAppear { restore(proxy) }
                 }
                 if headerCompact || compactHeight { CompactDocumentBar(editor: editor, display: $translationDisplay) }

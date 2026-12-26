@@ -7,6 +7,12 @@ el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [5.0.1] - 2026-12-26
+
+### Fixed
+
+- The text follows the audio from the first sentence. When the document had to scroll, the sentence of before stayed marked until the next one began.
+
 ## [5.0.0] - 2026-12-26
 
 ### Added
@@ -279,7 +285,8 @@ Primera publicación pública del proyecto.
   → *Abrir*, o ejecuta `xattr -dr com.apple.quarantine /ruta/a/TranscriptorX.app`.
 - Compilada para Apple Silicon (`arm64`), requiere macOS 13 o superior.
 
-[No publicado]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.0...HEAD
+[No publicado]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.1...HEAD
+[5.0.1]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.0...v5.0.1
 [5.0.0]: https://github.com/alexbernaldo/TranscriptorX/compare/v4.1.0...v5.0.0
 [4.1.0]: https://github.com/alexbernaldo/TranscriptorX/compare/v4.0.2...v4.1.0
 [4.0.2]: https://github.com/alexbernaldo/TranscriptorX/compare/v4.0.1...v4.0.2
