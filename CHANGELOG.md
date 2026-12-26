@@ -7,6 +7,12 @@ el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [5.0.2] - 2026-12-26
+
+### Fixed
+
+- The notes of a meeting leave out greetings, the list of topics and short answers, put each point in its section and say who does each task. A chat with nothing to note gives no notes. Each note leads to its own sentence, and not to the one beside it.
+
 ## [5.0.1] - 2026-12-26
 
 ### Fixed
@@ -285,7 +291,8 @@ Primera publicación pública del proyecto.
   → *Abrir*, o ejecuta `xattr -dr com.apple.quarantine /ruta/a/TranscriptorX.app`.
 - Compilada para Apple Silicon (`arm64`), requiere macOS 13 o superior.
 
-[No publicado]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.1...HEAD
+[No publicado]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.2...HEAD
+[5.0.2]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.1...v5.0.2
 [5.0.1]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.0...v5.0.1
 [5.0.0]: https://github.com/alexbernaldo/TranscriptorX/compare/v4.1.0...v5.0.0
 [4.1.0]: https://github.com/alexbernaldo/TranscriptorX/compare/v4.0.2...v4.1.0

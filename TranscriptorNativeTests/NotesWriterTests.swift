@@ -7,7 +7,10 @@ final class NotesWriterTests: XCTestCase {
         let kind = AIProviderKind.ollama
         let displayName = "test"
         func isAvailable() async -> Bool { true }
-        func chat(system: String, user: String, temperature: Double) async throws -> String { system.contains("take notes") ? answer : "Resumen" }
+        func chat(system: String, user: String, temperature: Double) async throws -> String {
+            if system.contains("Answer with one word") { return user.contains("fin de semana") ? "CHAT" : "WORK" }
+            return system.contains("You write the notes") ? answer : "Resumen"
+        }
     }
 
     private let lines = [
@@ -21,24 +24,64 @@ final class NotesWriterTests: XCTestCase {
         }, speakerNames: ["0": "Luis"])
     }
 
+    private func notes(_ answer: String, _ template: NotesTemplate = NotesTemplate.builtIn[0], of document: Transcription? = nil) async throws -> MeetingNotes {
+        try await NotesWriter(client: Answering(answer: answer), template: template).write(document ?? self.document, own: nil)
+    }
+
     func testEachNoteIsWhereTheTextSaysIt() async throws {
-        let answer = """
-            A | 1 | - | Se cierra la migración el viernes 14
-            B | 0 | Marta | Avisar al cliente
-            B | 3 | Jorge | Falta saber cuánto cuesta el servidor
-            A | 1 | - | Se cierra la migración el viernes 15
-            A | 2 | - | Contratar a dos personas para marketing
-            Z | 1 | - | Se cierra la migración
-            texto suelto
-            """
-        let notes = try await NotesWriter(client: Answering(answer: answer), template: NotesTemplate.builtIn[0]).write(document, own: nil)
-        XCTAssertEqual(notes.sections[0].items.map(\.text), ["Se cierra la migración el viernes 14"], "neither another day nor something made up")
+        let sections = NotesTemplate.builtIn[0].sections
+        let notes = try await notes("""
+            Aquí tienes los apuntes:
+            **\(sections[0])**:
+            - Se cierra la migración el viernes 14.
+            - Se cierra la migración el viernes 15.
+            - Contratar a dos personas para marketing.
+            - La fiesta es el 3 de julio.
+            \(sections[1].uppercased()):
+            - Marta: avisar al cliente.
+            - Jorge: saber cuánto cuesta el servidor.
+            - luis: cerrar la migración.
+            ## \(sections[2])
+            -
+            """)
+        XCTAssertEqual(notes.sections[0].items.map(\.text), ["Se cierra la migración el viernes 14."], "neither another day nor something made up")
         XCTAssertEqual(notes.sections[0].items.map(\.time), [10])
-        let tasks = notes.sections[1].items
-        // The minute was wrong and is put right, and nobody has spoken of Jorge.
-        XCTAssertEqual(tasks.map(\.person), ["Marta", nil])
-        XCTAssertTrue([10, 20].contains(tasks[0].time))
+        // Nobody has spoken of Jorge, and Luis is one of the voices.
+        XCTAssertEqual(notes.sections[1].items.map(\.text), ["Cerrar la migración.", "Avisar al cliente.", "Saber cuánto cuesta el servidor."])
+        XCTAssertEqual(notes.sections[1].items.map(\.person), ["Luis", "Marta", nil])
+        XCTAssertEqual(notes.sections[1].items.map(\.time), [10, 20, 30])
+        XCTAssertTrue(notes.sections[2].items.isEmpty)
         XCTAssertEqual(notes.summary, "Resumen")
+    }
+
+    func testAChatHasNoDecisions() async throws {
+        var chat = document
+        chat.segments = [TranscriptionSegment(startTime: 0, endTime: 5, text: "¿Qué tal el fin de semana en la playa?")]
+        let answer = NotesTemplate.builtIn[0].sections[0] + ":\n- El fin de semana en la playa."
+        let meeting = try await notes(answer, of: chat)
+        XCTAssertTrue(meeting.isEmpty)
+        let topics = NotesTemplate.builtIn[2].sections[0] + ":\n- El fin de semana en la playa."
+        let interview = try await notes(topics, NotesTemplate.builtIn[2], of: chat)
+        XCTAssertFalse(interview.isEmpty, "only a meeting can have nothing to note")
+    }
+
+    func testATermIsNotAPersonAndIsWrittenOnce() async throws {
+        let template = NotesTemplate.builtIn[1]
+        let notes = try await notes("""
+            \(template.sections[0]):
+            - La migración se cierra el viernes 14.
+            - Falta saber cuánto cuesta el servidor.
+            \(template.sections[1]):
+            - Servidor: falta saber cuánto cuesta.
+            """, template)
+        XCTAssertEqual(notes.sections[0].items.map(\.text), ["La migración se cierra el viernes 14."])
+        XCTAssertEqual(notes.sections[1].items.map(\.text), ["Servidor: falta saber cuánto cuesta."])
+        XCTAssertNil(notes.sections[1].items[0].person)
+    }
+
+    func testEachSectionIsExplained() {
+        for template in NotesTemplate.builtIn { XCTAssertEqual(template.meanings.compactMap { $0 }.count, template.sections.count) }
+        XCTAssertEqual(NotesTemplate(name: "a", sections: ["Riesgos"]).meanings, [nil])
     }
 
     func testNothingIsNothing() async throws {

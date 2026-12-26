@@ -39,6 +39,20 @@ struct NotesTemplate: Codable, Hashable, Identifiable {
         ]
     }
 
+    /// What goes in each section, for the AI. The ones of a template of the user say it with their names.
+    var meanings: [String?] {
+        switch id {
+        case "meeting": return [
+            "what the group agreed in the end", "what a person will do, with the name of who does it", "what nobody has settled yet",
+        ]
+        case "class": return [
+            "the most important things that the class explains", "a term and what it means", "what has to be handed in, exams and dates",
+        ]
+        case "interview": return ["the subjects that are talked about, each in a few words", "the most important things that the interviewed person says"]
+        default: return sections.map { _ in nil }
+        }
+    }
+
     private static let key = "notes.templates"
     private static let lastKey = "notes.template.last"
 
