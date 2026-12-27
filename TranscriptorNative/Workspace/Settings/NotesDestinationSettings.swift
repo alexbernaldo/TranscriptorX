@@ -6,6 +6,8 @@ struct NotesDestinationSettings: View {
     @AppStorage(NotesDestination.savesKey) private var saves = false
     @AppStorage(NotesDestination.transcriptKey) private var withTranscript = true
     @AppStorage(NotesDestination.shortcutKey) private var shortcut = ""
+    @State private var isAdding = false
+    @State private var failure: String?
 
     var body: some View {
         SettingsGroup(
@@ -22,12 +24,35 @@ struct NotesDestinationSettings: View {
                 SettingsRow(label: TXL.t("notes.folder.automatic", "Guardar una nota al terminar cada transcripción")) {
                     Toggle("", isOn: $saves).toggleStyle(.switch).labelsHidden()
                 }
-                SettingsRow(label: TXL.t("notes.folder.transcript", "Incluir la transcripción entera")) {
-                    Toggle("", isOn: $withTranscript).toggleStyle(.switch).labelsHidden()
-                }
             }
             SettingsRow(label: TXL.t("notes.shortcut", "Atajo al terminar"), help: TXL.t("notes.shortcut.help", "El nombre de un atajo de la app Atajos. Vacío, ninguno.")) {
                 TextField("", text: $shortcut).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 180)
+            }
+            if let failure { Text(failure).font(TX.Typography.secondary).foregroundStyle(TX.Colors.error) }
+            SettingsRow(label: TXL.t("shortcut.example", "Atajos de ejemplo"), help: TXL.t("shortcut.example.help", "Mandan la nota a tu canal de Slack o crean una página en Notion. Al añadirlos te piden la dirección o la clave.")) {
+                ForEach(ExampleShortcut.allCases) { example in
+                    Button(example.app) { add(example) }.buttonStyle(TXSecondaryButtonStyle(size: .small))
+                }
+            }
+            .disabled(isAdding)
+            if !folder.isEmpty || !shortcut.isEmpty {
+                SettingsRow(label: TXL.t("notes.folder.transcript", "Incluir la transcripción entera"), help: TXL.t("notes.folder.transcript.help", "Sin ella, la nota lleva solo el resumen.")) {
+                    Toggle("", isOn: $withTranscript).toggleStyle(.switch).labelsHidden()
+                }
+            }
+        }
+    }
+
+    private func add(_ example: ExampleShortcut) {
+        isAdding = true
+        Task {
+            defer { isAdding = false }
+            do {
+                try await example.add()
+                if shortcut.isEmpty { shortcut = example.name }
+            } catch {
+                AppLogger.shared.logError(error, context: "Example shortcut", category: .app)
+                failure = error.localizedDescription
             }
         }
     }

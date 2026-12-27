@@ -212,6 +212,44 @@ La app reconoce a una persona en otra grabación con WeSpeaker, el modelo que ya
 - AMI está en inglés. En español solo se ha comprobado con grabaciones propias, sin etiquetar quién es quién en todas ellas.
 - Aprender o buscar las voces de una reunión de 8 personas y 90 minutos tarda unos 2 segundos en un M4 Pro.
 
+### Nombres que se dicen
+
+`SpokenNames.swift` pone nombre a quien se presenta («soy Ana») y a quien llaman por su nombre antes de que conteste. Medido el 26 de diciembre de 2026 con el texto y los hablantes anotados de 171 reuniones de AMI en inglés (`Tools/eval/names`):
+
+- Pone 94 nombres. Revisados uno a uno, no se ve ninguno equivocado: quien sale en varias reuniones recibe siempre el mismo, salvo dos casos en los que el nombre está escrito de dos formas en la propia transcripción (Andre y Andrei, Frank y Freek).
+- De quienes se presentan con su nombre se dejó sin poner a cinco.
+- En el resto de los 682 participantes nadie dice el nombre, o se dice una vez y no basta. Se quedan como «Hablante 2».
+
+Los límites se ajustaron con estas mismas reuniones. En español no hay una medida igual: está probado con conversaciones inventadas.
+
+## 5 bis. Quién habla
+
+Desde la 5.2, Nemotron 3 Diarization (203 MB, licencia OpenMDW 1.1) dice quién habla, con hasta ocho personas. Antes lo hacía pyannote, que se queda para cuando el usuario dice que hablan más de ocho y para comparar voces. Medido el 26 de diciembre de 2026 en 12 reuniones de AMI de cuatro personas, con el sonido de todos los micrófonos junto, y en dos mezclas hechas con 8 y 12 voces de AMI. La medida es la parte del tiempo hablado que se da a otra persona.
+
+| Grabación | Antes | Ahora |
+| :--- | ---: | ---: |
+| IS1009a | 5,7 % | 8,7 % |
+| TS3003a | 5,0 % | 2,7 % |
+| EN2002a | 8,3 % | 3,6 % |
+| ES2011a | 7,5 % | 2,1 % |
+| IB4001 | 5,9 % | 2,3 % |
+| ES2004c | 2,2 % | 1,7 % |
+| IS1009b | 2,7 % | 1,2 % |
+| TS3003b | 1,7 % | 1,0 % |
+| EN2002b | 6,4 % | 3,0 % |
+| IS1008a | 2,7 % | 0,9 % |
+| TS3004a | 8,3 % | 4,8 % |
+| Mezcla de 8 voces | 15,2 % | 2,4 % |
+| Mezcla de 12 voces | 29,5 % | 15,6 % |
+
+- Mejora en todas menos en IS1009a. Falta la duodécima, ES2004a: el programa de medir se cerró a mitad con el modo `offline`, que la app no usa.
+- En la reunión real de Zoom de 92 minutos y ocho personas (`Tools/DiarizationBench`) encuentra a las ocho, y solo cambia de persona el 0,1 % del tiempo respecto al motor anterior.
+- Con 12 voces encuentra ocho. Si el usuario dice que hablan doce, pyannote encuentra las doce y se equivoca en el 21,0 %.
+- Pedir a pyannote un número exacto de personas empeora los grupos pequeños (TS3003a pasa del 5,0 % al 33,3 %). Por eso, con ocho o menos, la app une las voces más parecidas hasta llegar al número.
+- Tarda más: una hora de audio, unos 22 segundos en un M4 Pro. Antes, unos 9.
+- Las mezclas no tienen conversación de verdad: una reunión real de 8 a 12 personas puede dar otro resultado.
+- Mientras se graba, el mismo modelo separa las voces del texto en directo. En una conversación de prueba de tres voces y ocho turnos acertó los ocho. El cambio de voz puede caer una o dos palabras antes o después, y se ajusta al final de la frase si está al lado.
+
 ## 6. Estilos de dictado, apuntes, preguntas y edición por voz
 
 Medido el 26 de diciembre de 2026 en un M4 Pro con el modelo de Apple Intelligence y con una copia de un historial real de 26 documentos.

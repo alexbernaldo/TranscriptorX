@@ -8,7 +8,7 @@ struct AnomalyCallout: View {
 
     var body: some View {
         if editor.anomalyReport.hasAnomalies && editor.document.anomalyDismissed != true && editor.hasSegments {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(TX.Colors.warning)
                     .font(TX.Typography.secondary)
@@ -25,8 +25,8 @@ struct AnomalyCallout: View {
                 repeatMenu
                 dismissButton
             }
-            .padding(.vertical, 4)
-            .padding(.horizontal, 10)
+            .padding(.vertical, TX.Space.s4)
+            .padding(.horizontal, TX.Space.s8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)

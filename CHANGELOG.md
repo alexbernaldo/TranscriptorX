@@ -7,6 +7,75 @@ el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [5.2.0] - 2026-12-27
+
+### Added
+
+- **Who is who.** One panel with each voice, a button to hear it and a field for the name. It proposes the guests of the calendar event and the names that are said. «Search for Ana in the history» finds everything where she speaks.
+- Say how many people speak, before transcribing or later. «People missing or left over» separates the voices again and keeps the names.
+- Correct the speaker of a sentence, and the app offers to correct the ones that sound the same.
+- The first time that you name someone, it offers to recognise that voice in other recordings.
+- The summary and the notes go in the exports to text, Markdown, Word, web page and PDF.
+- A task without an owner asks «Who?», with the people of the meeting.
+- The speakers appear with the live text while you record.
+- Pause a recording. When you stop, the document has the text that was written while you recorded, at once and as it was.
+- «Improve transcription», in the document of a recording, hears it again with more detail. You can write its context, let the app detect the speakers or say how many there are, and choose a preset. The button goes away once it is done.
+- «Undo improvement», in its place, brings back the text of before with its changes, until you quit the app.
+- Each moment that you mark has its star in the text while you record, and in the document its minute and what was being said. A click takes you to the exact sentence, underlined in orange for half a second.
+- Change the microphone while you record.
+- Record the sound of one app, and mark a moment while you record (⇧⌘M).
+- «Text size», in Settings › General, changes the whole app. The dropdowns and tabs of macOS keep theirs.
+- A search in Settings that takes you to the option.
+- A sample meeting with three people and its summary, to look around without a file.
+- Two example shortcuts, for Slack and for Notion.
+- The app names the speakers with what is said: who introduces themselves («I'm Ana») and who is called by name before answering. It works in Spanish and English, tells which names it has set, shows the sentence behind each one and removes them in one click. Meetings recorded with the app now separate the voices of the others. It can be turned off in Settings › Transcription.
+- «Always summarize when done», off by default, in Settings › AI and in the AI tab.
+
+- The recording panel moves by dragging it and remembers its place. It can be hidden while you record, brought back from the menu bar, or turned off in Settings › Recording.
+
+### Changed
+
+- A new model tells who speaks, with up to eight people. In 11 test meetings it makes fewer mistakes in ten. The first time it downloads 203 MB.
+- The notice of a call appears only when an app is using the microphone for it, and not when Zoom or Teams just opens.
+- The history shows who speaks in each recording.
+- Fewer borders, labels and repeated texts, and the same distances on every screen.
+- Home shows only where to start. The language, the model and the options appear when there is a file, and the ones that few people change are under «More options».
+- One «Summary» tab instead of two places for it: a general summary, or a template that looks for decisions, tasks and the like with the minute of each one.
+- Settings goes from twelve sections to nine, with what few people need folded.
+- While recording, your notes take the page and the live text goes beside them.
+- The name of a speaker is changed with a click on it, and the Speakers tab shows a menu to rename or merge.
+- «Clean» and «Verbatim» are in the Format menu, and the title of a document is no longer written twice.
+- Translation asks first for the language to translate to. Details keeps the technical data folded.
+- The assistant ends with three ways to start: a file, a meeting or dictation.
+- «Ask your history» starts with some questions. It offers the model of meanings when an answer is not clear.
+
+### Fixed
+
+- In a meeting, the app takes the loudspeakers out of your microphone by itself, because it knows what the Mac plays. The echo cancellation of macOS turned down your voice when others spoke at the same time, and words were lost.
+- The live text of a meeting hears you and the others apart, so nobody covers the other when both speak at once.
+- A meeting tells apart several people at each side, also while it is recorded. Before, everyone at your microphone was «Me» and, in the live text, one person of the call was «Others». When several share your microphone, nobody is «Me» until you name them.
+- The number of speakers that you choose counts both sides of a meeting. If fewer are found, the app looks again for the ones that are missing.
+- The two tracks of a meeting are saved without skipping any sound when the Mac is busy, with your microphone as it was heard.
+- Meetings record your microphone. With the echo cancellation of macOS its sound was lost, and only the Mac was heard. The same could happen in any mode with a microphone of several channels.
+- If the microphone changes format while you record, as AirPods do in a call, the recording goes on. If only silence arrives, the app opens it again, and says so only while it lasts.
+- With the lid closed, macOS turns off the microphone of a MacBook. The app uses the headphones or the USB microphone that you have, and says it when there is no other.
+- The text that is written while you record no longer loses what is said while its model loads.
+- Recordings start sooner: the microphone is already open in the menu, and nobody waits for the sound of the Mac or for the echo cancellation, which join a moment later.
+- The level bars show the last moments of the sound, with any microphone.
+- The options of «Record» answer at once: looking for the open apps and the permissions no longer stops the window.
+- The list of microphones does not stop the app, changes when you connect or disconnect one, and remembers the one that you choose. Recording no longer changes the microphone of the system.
+- The first download says how much of the model has arrived, and not «0 MB of 0 MB».
+- The second time that the app opens it does not ask about updates: it looks for them once a day, as the assistant says.
+- `tx` downloads the model that is missing and says how it goes. Before, it waited without a word.
+- The menu of «Record» always opens at the right of the button. Before, it moved with each option.
+- The apps that can be recorded are the open ones, and the list changes when you open or close one. Before, it had apps without any window.
+- The menu of apps shows the icon of each one, in a meeting and with only the sound of the Mac.
+- In the simple mode, `tx`, Shortcuts and the watched folders use the model that you have chosen, and do not ask for another one.
+- The summary shows its headings, lists and bold text, and not their marks.
+- The notice that a transcription is ready no longer covers the player, and does not appear when that document is open.
+- An error when recording says what to check.
+- «Increase contrast» also makes lines and secondary text stronger, and «Reduce motion» also stops the rows of the sidebar.
+
 ## [5.0.2] - 2026-12-26
 
 ### Fixed
@@ -291,7 +360,8 @@ Primera publicación pública del proyecto.
   → *Abrir*, o ejecuta `xattr -dr com.apple.quarantine /ruta/a/TranscriptorX.app`.
 - Compilada para Apple Silicon (`arm64`), requiere macOS 13 o superior.
 
-[No publicado]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.2...HEAD
+[No publicado]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.2.0...HEAD
+[5.2.0]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.2...v5.2.0
 [5.0.2]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.1...v5.0.2
 [5.0.1]: https://github.com/alexbernaldo/TranscriptorX/compare/v5.0.0...v5.0.1
 [5.0.0]: https://github.com/alexbernaldo/TranscriptorX/compare/v4.1.0...v5.0.0

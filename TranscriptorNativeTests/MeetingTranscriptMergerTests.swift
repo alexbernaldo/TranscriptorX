@@ -63,6 +63,25 @@ final class MeetingTranscriptMergerTests: XCTestCase {
         XCTAssertNil(merged.others)
     }
 
+    func testSeveralPeopleShareTheMicrophone() {
+        let merged = MeetingTranscriptMerger.merge(
+            microphone: [segment(0, 1, "hola", speaker: 0), segment(1, 2, "buenas", speaker: 1)], system: [segment(3, 4, "qué tal", speaker: 0)])
+        XCTAssertEqual(merged.segments.map(\.speaker), [0, 1, 2])
+        XCTAssertNil(merged.me)
+    }
+
+    /// The number of the user is of both sides together.
+    func testKeepsTheNumberOfPeople() {
+        let microphone = [segment(0, 5, "uno", speaker: 0), segment(5, 6, "dos", speaker: 1)]
+        let system = [segment(10, 14, "tres", speaker: 0), segment(14, 17, "cuatro", speaker: 1)]
+        func speakers(_ people: Int) -> [Int?] {
+            MeetingTranscriptMerger.merge(microphone: microphone, system: system, people: people).segments.map(\.speaker)
+        }
+        XCTAssertEqual(speakers(4), [0, 1, 2, 3])
+        XCTAssertEqual(speakers(3), [0, 0, 1, 2])
+        XCTAssertEqual(speakers(2), [0, 0, 1, 1])
+    }
+
     func testSpeechWithoutTextIgnoresTheEcho() {
         let spans = MeetingTranscriptMerger.unheard(
             microphone: [TimeSpan(start: 0, end: 3), TimeSpan(start: 10, end: 13)], system: [TimeSpan(start: 5, end: 8)],

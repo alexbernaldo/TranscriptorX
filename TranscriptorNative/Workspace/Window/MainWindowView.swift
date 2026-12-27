@@ -63,7 +63,8 @@ struct MainWindowView: View {
             .background(TX.Colors.bgWindow)
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
-            .toolbar { MainToolbar(selectedDocuments: workspace.selectedDocumentIds.count) }
+            .toolbar { MainToolbar(selectedDocuments: workspace.selectedDocumentIds.count, isTitleHidden: showsItsTitle) }
+            .modifier(ToolbarTitle(isHidden: showsItsTitle))
         }
         .navigationSplitViewStyle(.balanced)
         .onDrop(of: [.fileURL], delegate: WindowDropDelegate(state: $dropState))
@@ -151,7 +152,7 @@ struct MainWindowView: View {
             RoundedRectangle(cornerRadius: TX.Radius.dropZone, style: .continuous)
                 .strokeBorder(dropState == .valid ? TX.Colors.accentFill : TX.Colors.border,
                               style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                .padding(8)
+                .padding(TX.Space.s8)
             Text(dropState == .valid
                  ? TXL.t("drop.valid", "Suelta para añadir")
                  : TXL.t("drop.invalid", "Este tipo de archivo no se puede transcribir"))
@@ -162,6 +163,15 @@ struct MainWindowView: View {
     }
 
     // MARK: Title
+
+    /// The view starts with its own title, so the bar does not say it again.
+    private var showsItsTitle: Bool {
+        guard workspace.selectedDocumentIds.count < 2 else { return false }
+        switch workspace.route {
+        case .document, .job, .ask, .trash: return true
+        case .home, .live: return false
+        }
+    }
 
     private var title: String {
         let selected = workspace.selectedDocumentIds
@@ -217,6 +227,20 @@ struct MainWindowView: View {
                     .keyboardShortcut(.cancelAction)
                     .padding([.horizontal, .bottom], TX.Space.s16)
             }
+        }
+    }
+}
+
+/// The window keeps its title for the Window menu and Mission Control.
+private struct ToolbarTitle: ViewModifier {
+    let isHidden: Bool
+
+    func body(content: Content) -> some View {
+        // Before macOS 26 nothing would keep the buttons at the end of the bar.
+        if #available(macOS 26.0, *) {
+            content.toolbar(removing: isHidden ? .title : nil)
+        } else {
+            content
         }
     }
 }

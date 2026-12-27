@@ -15,7 +15,7 @@ enum NotesDestination {
     enum Failure: LocalizedError {
         case noFolder
 
-        var errorDescription: String? { TXL.t("notes.folder.missing", "La carpeta de las notas ya no existe. Elígela en Ajustes › Automatización.") }
+        var errorDescription: String? { TXL.t("notes.folder.missing", "La carpeta de las notas ya no existe. Elígela en Ajustes › Exportar y conectar.") }
     }
 
     /// A Markdown file with properties that Obsidian and others can read.
@@ -81,7 +81,7 @@ enum NotesDestination {
     private static func run(_ shortcut: String, with document: Transcription) async throws {
         let workspace = try JobWorkspace()
         defer { workspace.remove() }
-        let file = try save(document, in: workspace.folder, withTranscript: true)
+        let file = try save(document, in: workspace.folder, withTranscript: withTranscript)
         let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/shortcuts"), ["run", shortcut, "--input-path", file.path])
         guard result.status == 0 else {
             throw ShortcutFailure(errorDescription: TXL.t("notes.shortcut.check", "Comprueba que existe en la app Atajos y que acepta un archivo."))

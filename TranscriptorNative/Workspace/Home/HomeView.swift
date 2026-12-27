@@ -1,14 +1,15 @@
 import SwiftUI
 import AppKit
 
-/// Inicio (spec 6.2, 6.3): one zone to start, and the options below. With files added, their list takes the place
-/// of the zone and «Transcribir» is the main button.
+/// Inicio (spec 6.2, 6.3): one zone to start. With files added, their list takes the place of the zone, the options
+/// appear below and «Transcribir» is the main button.
 struct HomeView: View {
     @EnvironmentObject var workspace: WorkspaceState
     @ObservedObject private var jobs = JobManager.shared
     @StateObject private var quick = QuickSettingsModel(syncsWithDefaults: true)
     @StateObject private var modifiers = ModifierKeys()
     @Environment(\.isDropTargeted) private var isDropTargeted
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedChip: UUID?
     @FocusState private var focus: Field?
 
@@ -23,12 +24,18 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: TX.Space.s24) {
                     if chips.isEmpty { dropZone } else { chipList(isNarrow: geometry.size.width < Self.columnWidth) }
-                    QuickSettingsRow(model: quick)
-                    OptionList(model: quick)
+                    if !chips.isEmpty {
+                        VStack(spacing: TX.Space.s24) {
+                            QuickSettingsRow(model: quick)
+                            OptionList(model: quick)
+                        }
+                        .transition(.opacity)
+                    }
                 }
+                .animation(TX.Motion.respecting(reduceMotion, TX.Motion.enter(0.2)), value: chips.isEmpty)
                 // Narrower when the work area is (720 pt window: 440 pt).
-                .frame(width: min(Self.columnWidth, max(0, geometry.size.width - 2 * TX.Space.s20)))
-                .padding(.top, max(TX.Space.s24, (geometry.size.height - Self.contentHeight) * 0.4))
+                .frame(width: min(Self.columnWidth, max(0, geometry.size.width - 2 * TX.Space.s24)))
+                .padding(.top, max(TX.Space.s24, (geometry.size.height - contentHeight) * 0.4))
                 .padding(.bottom, TX.Space.s24)
                 .frame(maxWidth: .infinity)
             }
@@ -41,7 +48,8 @@ struct HomeView: View {
     }
 
     private static let columnWidth: CGFloat = 560
-    private static let contentHeight: CGFloat = 520
+    private static let zoneHeight: CGFloat = 220
+    private var contentHeight: CGFloat { chips.isEmpty ? Self.zoneHeight : 520 }
 
     // MARK: Import zone: everything that starts a transcription
 
@@ -54,17 +62,17 @@ struct HomeView: View {
             Text(TXL.t("home.drop.subtitle", "MP3, M4A, WAV, MP4, MOV y más"))
                 .font(TX.Typography.secondary)
                 .foregroundStyle(TX.Colors.textSecondary)
-            entryButtons.padding(.top, TX.Space.s12)
+            entryButtons.padding(.top, TX.Space.s16)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 220)
+        .frame(height: Self.zoneHeight)
         .background(DropZoneOutline(isTargeted: isDropTargeted))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TXL.t("home.drop.title", "Arrastra audio o vídeo aquí"))
     }
 
     private var entryButtons: some View {
-        HStack(spacing: TX.Space.s12) {
+        HStack(spacing: TX.Space.s8) {
             Button(TXL.t("home.chooseFiles", "Elegir archivos…")) { ImportActions.chooseFiles() }
                 .buttonStyle(TXPrimaryButtonStyle(size: .large))
                 .focused($focus, equals: .chooseFiles)
@@ -98,13 +106,12 @@ struct HomeView: View {
                 }
                 .padding(TX.Space.s8)
             }
-            .frame(height: min(CGFloat(chips.count) * 44, 220) + 2 * TX.Space.s8)
+            .frame(height: min(CGFloat(chips.count) * TX.Size.compactBar, 5 * TX.Size.compactBar) + 2 * TX.Space.s8)
             .focusable()
             .txCustomFocusRing()
             .focused($focus, equals: .chips)
             .accessibilityLabel(TXL.t("home.chips.a11y", "Archivos para transcribir"))
-            TXSeparator()
-            chipActions.padding(TX.Space.s12)
+            chipActions.padding([.horizontal, .bottom], TX.Space.s16)
         }
         .background(DropZoneOutline(isTargeted: isDropTargeted, isDashed: false))
     }
@@ -141,6 +148,7 @@ struct HomeView: View {
             return jobs.enqueue(fileURL: chip.url, fileName: chip.name, fileDuration: chip.duration, settings: settings, source: .file,
                          presetName: preset, atFront: atFront, userInitiated: true)
         }
+        quick.settings.speakerCount = nil
     }
 
     private func context(of chip: ImportChip) -> Binding<String> {
@@ -187,7 +195,7 @@ private struct HomeRecordButton: View {
 
     var body: some View {
         Button { recording.primaryAction() } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: TX.Space.s8) {
                 Circle().fill(TX.Colors.record).frame(width: 8, height: 8).accessibilityHidden(true)
                 Text(TXL.t("record.button", "Grabar"))
             }
@@ -197,7 +205,8 @@ private struct HomeRecordButton: View {
         .contextMenu {
             Button(TXL.t("record.sources.menu", "Fuentes de grabación…")) { workspace.showRecordPopover = true }
         }
-        .popover(isPresented: $workspace.showRecordPopover, arrowEdge: .bottom) {
+        // At the side there is room for its height, which changes with each source: below, macOS moved it.
+        .popover(isPresented: $workspace.showRecordPopover, arrowEdge: .trailing) {
             RecordPopover()
         }
     }
@@ -210,9 +219,8 @@ private struct DropZoneOutline: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: TX.Radius.dropZone, style: .continuous)
         ZStack {
-            shape.fill(isTargeted ? TX.Colors.bgHover : .clear)
-            shape.strokeBorder(isDashed ? TX.Colors.borderStrong : TX.Colors.border, style: StrokeStyle(lineWidth: isDashed ? 1.5 : 1, dash: isDashed ? [6, 5] : []))
-                .opacity(isTargeted ? 0 : 1)
+            shape.fill(isTargeted ? TX.Colors.bgHover : (isDashed ? .clear : TX.Colors.bgSurface))
+            if isDashed { shape.strokeBorder(TX.Colors.borderStrong, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).opacity(isTargeted ? 0 : 1) }
             shape.strokeBorder(TX.Colors.accentFill, lineWidth: 2).opacity(isTargeted ? 1 : 0)
         }
         .animation(TX.Motion.dropTarget, value: isTargeted)
@@ -231,20 +239,20 @@ private struct ChipRow: View {
     @State private var showDetails = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: TX.Space.s8) {
             Image(systemName: chip.typeSymbol)
                 .font(TX.Typography.ui)
                 .foregroundStyle(TX.Colors.textSecondary)
                 .frame(width: 16)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: TX.Space.s4) {
                 Text(chip.name)
                     .font(TX.Typography.uiMedium)
                     .foregroundStyle(TX.Colors.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if case .unreadable(let details) = chip.state {
-                    HStack(spacing: 6) {
+                    HStack(spacing: TX.Space.s8) {
                         Text(TXL.t("chip.unreadable", "No se puede abrir este archivo"))
                             .font(TX.Typography.secondary)
                             .foregroundStyle(TX.Colors.error)
@@ -255,7 +263,7 @@ private struct ChipRow: View {
                                     Text(details ?? "")
                                         .font(TX.Typography.technical)
                                         .textSelection(.enabled)
-                                        .padding(16)
+                                        .padding(TX.Space.s16)
                                         .frame(width: 320, alignment: .leading)
                                 }
                         }
@@ -295,8 +303,8 @@ private struct ChipRow: View {
                 .help(TXL.t("chip.remove", "Quitar"))
                 .accessibilityLabel(TXL.f("chip.remove.a11y", "Quitar %@", chip.name))
         }
-        .padding(.horizontal, 8)
-        .frame(height: 44)
+        .padding(.horizontal, TX.Space.s8)
+        .frame(height: TX.Size.compactBar)
         .background(
             RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)
                 .fill(isSelected ? TX.Colors.selectionRow : (hovering ? TX.Colors.bgHover : .clear))

@@ -8,8 +8,8 @@
 |---|---|
 | **Files** | `.mp3`, `.m4a`, `.wav`, `.flac`, `.aiff`, `.mp4`, `.mov` and more with nothing else installed; `.mkv`, `.webm` and `.ogg` with FFmpeg. Drag several at once, reorder them, and they queue up. |
 | **Links** | Paste a YouTube (or other supported) URL. The subtitles of a YouTube video can be used as they are, with their times; otherwise the audio is downloaded with `yt-dlp` and transcribed locally, with real progress and clear, specific errors. The document takes the title of the page. |
-| **Recording** | Microphone, Mac audio (Zoom, Teams, videos) via ScreenCaptureKit, or both together in **Meeting mode** (dual-source recording, echo cancellation, ducking, and each side transcribed apart, so nothing is lost when people speak at once). Floating recording panel with live level meters. |
-| **Meetings** | Notices when Zoom, Teams, Discord, FaceTime or a Slack huddle opens and offers to record. It can name the recording after the calendar event that is on. |
+| **Recording** | Microphone, Mac audio (Zoom, Teams, videos) via ScreenCaptureKit, or both together in **Meeting mode** (dual-source recording, its own echo cancellation with loudspeakers, and each side written and transcribed apart, so you and the others can speak at once). Pause it and change the microphone without stopping. At the end, the document has the text that was written while you recorded, and «Improve transcription» makes it again with more detail, with the number of speakers if you know it. You can undo it until you quit the app. Floating recording panel with live level meters, which you can move or hide. |
+| **Meetings** | Notices when Zoom, Teams, Meet, FaceTime or another app starts a call, and offers to record. It can name the recording after the calendar event that is on, and propose its guests as names. Record the sound of one app only, or mark a moment to find it later with its minute. |
 | **Watched folders** | Point it at a folder and new recordings are transcribed automatically with debounced write verification and optional automatic export. |
 
 ## Clean audio first
@@ -20,7 +20,7 @@ Each option is a row on the home screen, with one sentence that explains it:
 - **Even out volume.** EBU R128 loudness normalisation, so quiet speakers come through.
 - **Skip silences.** Silero voice activity detection, for Whisper: faster, and no invented sentences in the gaps.
 - **Clean text & filter hallucinations.** More than 90 phrases that Whisper invents, and the sounds that it describes, are left out, consecutive deduplication, global regex text replacements, and in-document Undoable cleanup.
-- **Who's speaking.** On-device speaker identification.
+- **Who's speaking.** Separates the voices on your Mac, with up to eight people, or more if you say how many. You see them also while you record.
 - **Translate to English.** Whisper writes the transcript straight in English.
 
 Presets for **Lecture**, **Podcast** and **Interview** set the model and options in one click. The language is detected automatically by default, before transcribing, among 107.
@@ -40,15 +40,15 @@ Presets for **Lecture**, **Podcast** and **Interview** set the model and options
 
 An inspector next to the document brings:
 
-- **Speakers.** Who spoke and for how long, with names you choose. If you turn on *Voices you know*, someone you named in one recording is suggested in the next ones. The app asks, and never puts the name by itself.
-- **Notes.** Decisions, tasks with their person, and open questions, or your own template. What you write while you record guides them. Each note leads to the moment where it is said, and a note that the text does not say is left out.
+- **Speakers.** Who spoke and for how long. *Who is who* plays each voice and asks for its name. If a sentence has the wrong person, correct it and the ones that sound the same. If you turn on *Voices you know*, someone you named in one recording is suggested in the next ones. The app asks, and never puts the name by itself.
+- **Notes.** Decisions, tasks with their person, and open questions, or your own template. What you write while you record guides them. Each note leads to the moment where it is said, and a note that the text does not say is left out. A task without a person asks who does it.
 - **AI.** A suggested title, a summary, tags, and a chat with your transcript. Runs on Apple Foundation Models, Ollama or LM Studio, on your Mac. If you choose an Ollama model that works in the cloud, the app says so and sends it nothing until you allow it.
 - **Translation.** Three engines: Apple's on-device Translation framework, Whisper, or your local language model. Persistent segment-based translations, bilingual view in the editor, and localized exports.
 - **Details.** Duration, model, language, options used and file information.
 
 ## Find it later
 
-A history with full-text search across every transcript (SQLite FTS5), grouped by date, with a "Recently Deleted" bin that keeps documents for the period you choose.
+A history with full-text search across every transcript (SQLite FTS5), also by the name of who speaks, grouped by date, with a "Recently Deleted" bin that keeps documents for the period you choose.
 
 **Ask your History** (⇧⌘J) answers a question about all your recordings and cites each document with its minute. It searches by meaning, also across languages, with EmbeddingGemma 2 on your Mac (585 MB, optional). Without it, it searches the words.
 
@@ -61,7 +61,7 @@ Eleven export formats from one shared document model: **Text**, **Markdown**, **
 - **`tx` command-line tool:** `tx transcribe meeting.m4a --format srt --language es`, running through the app's own queue.
 - **`transcriptorx://` URL scheme** to open the app or transcribe a link from scripts and Shortcuts.
 - **Obsidian, or any folder.** A Markdown note with properties, by hand or each time a transcription ends. It never writes over another file.
-- **Shortcuts.** Run one of yours when a transcription ends, or use the actions of the app: transcribe a file, get the last transcription, search in the history.
+- **Shortcuts.** Run one of yours when a transcription ends, start from the examples for Slack and Notion, or use the actions of the app: transcribe a file, get the last transcription, search in the history.
 - **Agents, with `tx mcp`.** Claude and other MCP clients can list, search and read your history, and never change it. It is off until you turn it on in Settings › Automation. An agent that works in the cloud receives the text that it reads.
 
   ```bash
@@ -104,6 +104,7 @@ Inspired by the open-source [Handy](https://github.com/cjpais/Handy) and rebuilt
 | ⌘O | Open audio or video |
 | ⇧⌘L | Transcribe from a link |
 | ⌘. | Stop recording |
+| ⇧⌘M | Mark the moment while you record |
 | ⌃⌥Space | Dictate (configurable) |
 | ⌃⌥⇧Space | Edit the selected text by voice, when it is on |
 | ⇧⌘E | Export |

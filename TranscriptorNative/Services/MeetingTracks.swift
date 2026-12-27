@@ -17,40 +17,51 @@ enum MeetingTracks {
         recording.deletingPathExtension().appendingPathExtension("tracks.caf")
     }
 
-    /// Writes both tracks while the meeting is recorded. A CAF can be read even if the app closes before the end.
+    /// Writes the sound while it is recorded: nothing is dropped if the disk is slow, it waits in the queue. A CAF can be read even
+    /// if the app closes before the end, and a WAV with `UnfinishedWAV`.
     final class Writer: @unchecked Sendable {
         private let queue = DispatchQueue(label: "transcriptor.meeting-tracks", qos: .userInitiated)
         private let format: AVAudioFormat
         private var file: AVAudioFile?
+        private var failure: Error?
 
-        init(url: URL, sampleRate: Double) throws {
-            let file = try MeetingTracks.create(url, sampleRate: sampleRate, channels: 2)
+        init(url: URL, sampleRate: Double, channels: Int = 2) throws {
+            let file = try MeetingTracks.create(url, sampleRate: sampleRate, channels: channels)
             self.file = file
             format = file.processingFormat
         }
 
-        func append(microphone: [Float], system: [Float]) {
+        func append(microphone: [Float], system: [Float]) { append([microphone, system]) }
+
+        /// One for each channel.
+        func append(_ sounds: [[Float]]) {
             queue.async { [self] in
-                guard let file, microphone.count == system.count,
-                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(microphone.count)),
+                guard let file, let count = sounds.first?.count, count > 0, sounds.allSatisfy({ $0.count == count }),
+                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
                       let channels = buffer.floatChannelData else { return }
                 buffer.frameLength = buffer.frameCapacity
-                for (channel, samples) in [microphone, system].enumerated() {
+                for (channel, samples) in sounds.enumerated() {
                     samples.withUnsafeBufferPointer { channels[channel].update(from: $0.baseAddress!, count: samples.count) }
                 }
                 do {
                     try file.write(from: buffer)
                 } catch {
-                    // The tracks end up shorter than the mix, so the mix is transcribed.
-                    AppLogger.shared.logError(error, context: "Meeting tracks stopped", category: .recording)
+                    // Tracks shorter than the mix are not used, and the mix is transcribed.
+                    AppLogger.shared.logError(error, context: "Recording could not be written", category: .recording)
+                    failure = error
                     self.file = nil
                 }
             }
         }
 
         /// Waits for what is left to write and closes the file.
-        func finish() {
-            queue.sync { file = nil }
+        /// - Returns: what stopped it before the end
+        @discardableResult
+        func finish() -> Error? {
+            queue.sync {
+                file = nil
+                return failure
+            }
         }
     }
 
@@ -78,21 +89,30 @@ enum MeetingTracks {
         return (outputs[0], outputs[1])
     }
 
+    /// The microphone without what it heard from the loudspeakers, and the sound of the Mac.
     private static func write(channelsOf tracks: AVAudioFile, to outputs: [URL]) throws {
         let format = tracks.processingFormat
         let files = try outputs.map { try create($0, sampleRate: format.sampleRate, channels: 1) }
-        guard let both = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: framesPerRead),
-              let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1),
-              let one = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: framesPerRead),
-              let source = both.floatChannelData, let target = one.floatChannelData else { return }
+        guard let both = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: framesPerRead), let source = both.floatChannelData else { return }
+        let echo = EchoCanceller()
+        func write(_ sound: EchoCanceller.Output) throws {
+            for (file, samples) in zip(files, [sound.clean, sound.system]) where !samples.isEmpty {
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(samples.count)) else { continue }
+                buffer.frameLength = buffer.frameCapacity
+                samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+                try file.write(from: buffer)
+            }
+        }
         while tracks.framePosition < tracks.length {
+            try Task.checkCancellation()
             try tracks.read(into: both)
             guard both.frameLength > 0 else { break }
-            one.frameLength = both.frameLength
-            for (channel, file) in files.enumerated() {
-                target[0].update(from: source[channel], count: Int(both.frameLength))
-                try file.write(from: one)
-            }
+            let sounds = (0..<2).map { Array(UnsafeBufferPointer(start: source[$0], count: Int(both.frameLength))) }
+            try write(echo.process(microphone: sounds[0], system: sounds[1]))
+        }
+        try write(echo.flush())
+        if echo.after > 0 {
+            AppLogger.shared.log("Echo in the microphone: \(Int(10 * log10(echo.before / echo.after))) dB less", category: .transcription)
         }
     }
 
@@ -127,8 +147,26 @@ enum RecordingCompanions {
         for file in urls(of: recording) { try? FileManager.default.removeItem(at: file) }
     }
 
+    private static let waitingKey = "recording.companionsToRemove"
+
+    /// They are needed if the user wants the text of before and improves it again. It is known only until the app is closed.
+    static func removeNextTime(of recording: URL, in defaults: UserDefaults = .standard) {
+        defaults.set((defaults.stringArray(forKey: waitingKey) ?? []) + [recording.path], forKey: waitingKey)
+    }
+
+    static func keep(of recording: URL, in defaults: UserDefaults = .standard) {
+        defaults.set((defaults.stringArray(forKey: waitingKey) ?? []).filter { $0 != recording.path }, forKey: waitingKey)
+    }
+
+    /// When the app opens.
+    static func removeWaiting(in defaults: UserDefaults = .standard) {
+        for path in defaults.stringArray(forKey: waitingKey) ?? [] { remove(of: URL(fileURLWithPath: path)) }
+        defaults.removeObject(forKey: waitingKey)
+    }
+
     /// Follows a recording that has changed place.
     static func move(from recording: URL, to destination: URL) {
+        guard recording != destination else { return }
         for (file, target) in zip(urls(of: recording), urls(of: destination)) where FileManager.default.fileExists(atPath: file.path) {
             do {
                 try FileManager.default.moveItem(at: file, to: target)
@@ -147,6 +185,11 @@ enum RecordingCompanions {
             guard let date, now.timeIntervalSince(date) > leftoverAge else { continue }
             try? FileManager.default.removeItem(at: file)
         }
+    }
+
+    /// How loud the microphone and the Mac were.
+    static func profile(of recording: URL) -> EnergyProfile? {
+        (try? Data(contentsOf: energy(of: recording))).flatMap { try? JSONDecoder().decode(EnergyProfile.self, from: $0) }
     }
 
     private static func urls(of recording: URL) -> [URL] {

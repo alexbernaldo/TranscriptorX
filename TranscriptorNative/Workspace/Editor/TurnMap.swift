@@ -77,6 +77,7 @@ struct TurnMap: View, Equatable {
             guard duration > 0, size.width > 0 else { return }
             func x(_ time: TimeInterval) -> CGFloat { size.width * CGFloat(time / duration) }
             let lane = CGRect(x: 0, y: size.height / 2 - 4, width: size.width, height: 8)
+            if runs.isEmpty { context.fill(Path(roundedRect: lane, cornerRadius: 2), with: .color(TX.Colors.borderStrong)) }
             let narrowest = TimeInterval((Self.narrowest + spacing) / size.width) * duration
             for run in TurnRunBuilder.merged(runs, minimum: narrowest) {
                 let width = max(Self.narrowest, x(run.end) - x(run.start) - spacing)
@@ -206,8 +207,8 @@ private struct TurnMapTooltip: View {
     let label: TurnMapLabel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
+            HStack(spacing: TX.Space.s8) {
                 Text(label.time).font(TX.Typography.timestamp).foregroundStyle(TX.Colors.textSecondary)
                 if let speaker = label.speaker { SpeakerMark(index: speaker) }
                 if let name = label.name { Text(name).font(TX.Typography.secondaryMedium).foregroundStyle(TX.Colors.textPrimary) }
@@ -219,8 +220,8 @@ private struct TurnMapTooltip: View {
         .lineLimit(1)
         .frame(maxWidth: 280, alignment: .leading)
         .fixedSize()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, TX.Space.s8)
+        .padding(.vertical, TX.Space.s8)
         .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(TX.Colors.bgElevated))
         .overlay(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).strokeBorder(TX.Colors.border, lineWidth: 1))
         .shadow(color: .black.opacity(0.2), radius: 6, y: 2)

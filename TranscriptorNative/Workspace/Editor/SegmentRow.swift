@@ -19,6 +19,7 @@ struct SegmentRowModel: Equatable {
     let saveFailed: Bool
     let isStartEstimated: Bool
     let flashes: Bool
+    let isUnderlined: Bool
     let showsTimes: Bool
 }
 
@@ -52,7 +53,7 @@ struct SegmentRow: View, Equatable {
     private var isPlaying: Bool { model.isPlaying }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
             if model.showsSpeaker || stackedTimestamp {
                 HStack(spacing: stackedTimestamp ? 8 : 0) {
                     if !stackedTimestamp { Color.clear.frame(width: TX.Size.timestampGutter) }
@@ -201,7 +202,7 @@ struct SegmentRow: View, Equatable {
                         .foregroundStyle(TX.Colors.textSecondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 4)
+                        .padding(.top, TX.Space.s4)
                 }
             }
         }
@@ -250,6 +251,7 @@ struct SegmentRow: View, Equatable {
         var h = SegmentTextView.Highlights()
         h.matches = model.matches.map { NSRange($0, in: segment.text) }
         h.currentMatch = model.currentMatch.map { NSRange($0, in: segment.text) }
+        if model.isUnderlined { h.underlined = NSRange(location: 0, length: segment.text.utf16.count) }
         if marksDoubtful {
             let doubtful = DoubtfulWords.indices(in: segment)
             if !doubtful.isEmpty {
@@ -289,10 +291,11 @@ struct SpeakerLabel: View {
     let speaker: Int
     @State private var renaming = false
     @State private var draft = ""
+    @State private var hovering = false
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: TX.Space.s8) {
             SpeakerMark(index: speaker)
             if renaming {
                 TextField("", text: $draft)
@@ -304,10 +307,17 @@ struct SpeakerLabel: View {
                     .onExitCommand { renaming = false }
                     .onAppear { focused = true }
             } else {
-                Menu {
-                    Button(TXL.f("speaker.rename", "Renombrar %@…", editor.speakerName(speaker))) {
-                        draft = editor.speakerName(speaker); renaming = true
-                    }
+                Button(action: rename) {
+                    Text(speakerTitle)
+                        .font(TX.Typography.uiSemibold)
+                        .foregroundStyle(TX.Speakers.color(speaker))
+                        .underline(hovering)
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .help(TXL.t("speaker.rename.help", "Haz clic para cambiar el nombre"))
+                .contextMenu {
+                    Button(TXL.f("speaker.rename", "Renombrar %@…", editor.speakerName(speaker)), action: rename)
                     Menu(TXL.f("speaker.mergeInto", "Fusionar %@ con…", editor.speakerName(speaker))) {
                         ForEach(editor.speakers.filter { $0 != speaker }, id: \.self) { other in
                             Button(editor.speakerName(other)) { SpeakerActions.confirmMerge(editor: editor, from: speaker, into: other) }
@@ -317,17 +327,16 @@ struct SpeakerLabel: View {
                         editor.selectSpeaker(speaker)
                         WorkspaceState.shared.showInspector(tab: .speakers)
                     }
-                } label: {
-                    Text(speakerTitle)
-                        .font(TX.Typography.uiSemibold)
-                        .foregroundStyle(TX.Speakers.color(speaker))
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize()
             }
         }
+    }
+
+    private func rename() {
+        draft = editor.speakerName(speaker)
+        renaming = true
+        hovering = false
     }
 
     private var speakerTitle: String {
@@ -346,15 +355,6 @@ enum SpeakerActions {
         alert.addButton(withTitle: TXL.t("speaker.merge.confirm", "Fusionar"))
         alert.addButton(withTitle: TXL.t("common.cancel", "Cancelar")).keyEquivalent = "\u{1b}"
         if alert.runModal() == .alertFirstButtonReturn { editor.mergeSpeaker(from, into: into) }
-    }
-
-    static func confirmRestore(editor: DocumentEditor) {
-        let alert = NSAlert()
-        alert.messageText = TXL.t("speaker.restore.title", "¿Restaurar las etiquetas originales?")
-        alert.informativeText = TXL.t("speaker.restore.text", "Se perderán los nombres de este documento. Las fusiones se deshacen con ⌘Z mientras el documento siga abierto.")
-        alert.addButton(withTitle: TXL.t("speaker.restore.confirm", "Restaurar"))
-        alert.addButton(withTitle: TXL.t("common.cancel", "Cancelar")).keyEquivalent = "\u{1b}"
-        if alert.runModal() == .alertFirstButtonReturn { editor.restoreSpeakerLabels() }
     }
 
     /// Merge confirmation when the selected segments belong to different speakers (spec 7.10).
@@ -455,7 +455,7 @@ struct AdjustTimesPopover: View {
     var body: some View {
         let neighbours = editor.neighbours(of: segment.id)
         let validation = EditorOperations.validate(start: start, end: end, previous: neighbours.previous, next: neighbours.next)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.t("times.title", "Ajustar tiempos"))
                 .txStyle(TX.Typography.sectionTitle)
             timeField(TXL.t("times.start", "Inicio"), value: $start, text: $startText)
@@ -484,7 +484,7 @@ struct AdjustTimesPopover: View {
                 .disabled(validation != .ok)
             }
         }
-        .padding(16)
+        .padding(TX.Space.s16)
         .frame(width: 280)
         .onAppear {
             start = segment.startTime; end = segment.endTime
@@ -493,7 +493,7 @@ struct AdjustTimesPopover: View {
     }
 
     private func validationText(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(TX.Colors.error).accessibilityHidden(true)
             Text(text).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -503,9 +503,9 @@ struct AdjustTimesPopover: View {
 
     /// SF Mono field «00:01:12,400» with stepper (↑/↓ ±0,1 s; ⇧ ±1 s) and «Usar posición actual».
     private func timeField(_ label: String, value: Binding<TimeInterval>, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
             Text(label).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
-            HStack(spacing: 6) {
+            HStack(spacing: TX.Space.s8) {
                 TextField("", text: text)
                     .font(TX.Typography.technical)
                     .txField()

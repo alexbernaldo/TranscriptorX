@@ -101,6 +101,7 @@ struct AskView: View {
                     VStack(alignment: .leading, spacing: TX.Space.s24) {
                         header
                         ForEach(model.entries) { entry in EntryView(entry: entry).id(entry.id) }
+                        if needsMeaning { meaning }
                     }
                     .frame(maxWidth: 720, alignment: .leading)
                     .padding(TX.Space.s32)
@@ -142,7 +143,31 @@ struct AskView: View {
                 .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
             ProcessingLine(work: .ai, place: ai.place)
             CloudPermissionNotice()
-            if TextEmbedder.isSupported, !TextEmbedder.isDownloaded { meaning }
+            if model.entries.isEmpty { examples.padding(.top, TX.Space.s16) }
+        }
+    }
+
+    private var examples: some View {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
+            Text(TXL.t("ask.examples", "Por ejemplo")).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
+            ForEach([
+                TXL.t("ask.example.decisions", "¿Qué se decidió en la última reunión?"),
+                TXL.t("ask.example.tasks", "¿Quién quedó en enviar algo?"),
+                TXL.t("ask.example.dates", "¿Qué fechas de entrega se han dicho?"),
+            ], id: \.self) { example in
+                Button(example) { model.ask(example) }
+                    .buttonStyle(TXBorderlessButtonStyle())
+                    .padding(.leading, -6)
+            }
+        }
+    }
+
+    /// The last answer was not clear: with the model of meanings it can be.
+    private var needsMeaning: Bool {
+        guard TextEmbedder.isSupported, !TextEmbedder.isDownloaded else { return false }
+        switch model.entries.last?.state {
+        case .found, .nothing: return true
+        default: return false
         }
     }
 
@@ -158,9 +183,9 @@ struct AskView: View {
             }
             if let error = model.downloadError { Text(error).font(TX.Typography.secondary).foregroundStyle(TX.Colors.error) }
         }
-        .padding(TX.Space.s12)
+        .padding(TX.Space.s16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).strokeBorder(TX.Colors.border))
+        .background(TX.Colors.bgSurface, in: RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous))
     }
 }
 
@@ -168,7 +193,7 @@ private struct EntryView: View {
     let entry: AskModel.Entry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: TX.Space.s12) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(entry.question).font(TX.Typography.uiSemibold).foregroundStyle(TX.Colors.textPrimary).textSelection(.enabled)
             switch entry.state {
             case .reading(let progress):
@@ -203,6 +228,7 @@ private struct EntryView: View {
 private struct SourceRow: View {
     let number: Int?
     let source: PassageSearch.Found
+    @State private var hovering = false
 
     var body: some View {
         Button {
@@ -219,10 +245,11 @@ private struct SourceRow: View {
                 Text(source.passage.text.replacingOccurrences(of: "\n", with: " "))
                     .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary).lineLimit(2).multilineTextAlignment(.leading)
             }
-            .padding(TX.Space.s12)
+            .padding(TX.Space.s16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).strokeBorder(TX.Colors.border))
+            .background(hovering ? TX.Colors.bgControl : TX.Colors.bgSurface, in: RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous))
             .contentShape(Rectangle())
+            .onHover { hovering = $0 }
         }
         .buttonStyle(.plain)
         .help(TXL.t("ask.open", "Abrir la grabación en este momento"))

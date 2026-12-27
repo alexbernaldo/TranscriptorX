@@ -4,6 +4,7 @@ import SwiftUI
 struct VoicesSettings: View {
     @ObservedObject private var voices = KnownVoices.shared
     @AppStorage(KnownVoices.key) private var isOn = false
+    @AppStorage(SpokenNames.key) private var putsSpokenNames = true
     @State private var toForget: KnownVoices.Person?
     @State private var asksToForgetEveryone = false
 
@@ -12,6 +13,12 @@ struct VoicesSettings: View {
             title: TXL.t("voices.title", "Voces"),
             footer: TXL.t("voices.footer", "La app guarda cómo suena cada persona a la que pones nombre en una grabación con su audio. Es un dato personal: pregúntale antes. Se queda en este Mac, no va en lo que exportas y lo borras aquí.")
         ) {
+            SettingsRow(
+                label: TXL.t("names.spoken.toggle", "Poner los nombres que se dicen"),
+                help: TXL.t("names.spoken.toggle.help", "Si alguien se presenta o lo llaman por su nombre, la app se lo pone. Funciona en español e inglés. En las reuniones separa las voces de los demás, y eso tarda un poco más.")
+            ) {
+                Toggle("", isOn: $putsSpokenNames).toggleStyle(.switch).labelsHidden()
+            }
             SettingsRow(
                 label: TXL.t("voices.toggle", "Reconocer a personas de otras grabaciones"),
                 help: TXL.t("voices.toggle.help", "Propone su nombre cuando vuelven a hablar. Nunca lo pone sin preguntarte.")

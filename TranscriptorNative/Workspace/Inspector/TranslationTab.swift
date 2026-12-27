@@ -11,6 +11,7 @@ struct TranslationTab: View {
     @State private var source = ""
     @State private var engine: TranslationController.Engine = TranslationController.Engine.defaultEngine
     @State private var target = "en"
+    @State private var showsMore = false
     @State private var appleStatus: [String: TranslationController.PairStatus] = [:]
 
     private var id: UUID { editor.id }
@@ -18,23 +19,8 @@ struct TranslationTab: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                row(TXL.t("translation.source", "Origen")) {
-                    SpokenLanguagePicker(
-                        selection: $source, extras: [],
-                        title: source == editor.document.language
-                            ? TXL.f("translation.detected", "%@ (detectado)", TXFormat.languageName(source)) : nil)
-                }
-                row(TXL.t("translation.engine", "Motor")) {
-                    Picker("", selection: $engine) {
-                        ForEach(TranslationController.Engine.allCases) { e in
-                            Text(e.title).tag(e).disabled(!e.isSupportedOnThisMac)
-                        }
-                    }
-                    .labelsHidden()
-                    engineNote
-                }
-                row(TXL.t("translation.target", "Destino")) {
+            VStack(alignment: .leading, spacing: TX.Space.s16) {
+                row(TXL.t("translation.to", "Traducir a")) {
                     Picker("", selection: $target) {
                         ForEach(targets, id: \.self) { code in
                             let unsupported = engine == .apple && appleStatus[code] == .unsupported
@@ -47,7 +33,27 @@ struct TranslationTab: View {
                     .disabled(engine == .whisper)
                 }
                 actionArea
+                engineNote
                 ProcessingLine(work: .translation, place: engine == .llm ? ai.place : .thisMac)
+                TXFoldButton(title: TXL.t("common.moreOptions", "Más opciones"), detail: engine.title, isOpen: $showsMore)
+                    .font(TX.Typography.secondary)
+                    .foregroundStyle(TX.Colors.textSecondary)
+                if showsMore {
+                    row(TXL.t("translation.source", "Origen")) {
+                        SpokenLanguagePicker(
+                            selection: $source, extras: [],
+                            title: source == editor.document.language
+                                ? TXL.f("translation.detected", "%@ (detectado)", TXFormat.languageName(source)) : nil)
+                    }
+                    row(TXL.t("translation.engine", "Motor")) {
+                        Picker("", selection: $engine) {
+                            ForEach(TranslationController.Engine.allCases) { e in
+                                Text(e.title).tag(e).disabled(!e.isSupportedOnThisMac)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                }
                 let langs = editor.document.translationLanguages
                 if !langs.isEmpty {
                     TXSeparator()
@@ -108,7 +114,7 @@ struct TranslationTab: View {
             switch ai.availability {
             case .unavailable(let reason): note(reason, warning: true)
             default:
-                note(TXL.f("translation.llm.note", "Usa %@ (pestaña IA). La calidad depende del modelo.", ai.providerName))
+                note(TXL.f("translation.llm.note", "Usa %@ (Ajustes › IA). La calidad depende del modelo.", ai.providerName))
                 if ai.doesNotKnow(source) || ai.doesNotKnow(target) {
                     note(TXL.f("translation.llm.unknown", "%@ no conoce uno de los dos idiomas.", ai.providerName), warning: true)
                 }
@@ -119,7 +125,7 @@ struct TranslationTab: View {
 
     @ViewBuilder private var actionArea: some View {
         if let progress = controller.progress[id] {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: TX.Space.s8) {
                 Text(progress.total > 0
                      ? TXL.f("translation.progress", "Traduciendo · %d de %d segmentos", progress.done, progress.total)
                      : TXL.t("translation.progress.indeterminate", "Traduciendo…"))
@@ -131,7 +137,7 @@ struct TranslationTab: View {
             }
         } else {
             if let error = controller.errors[id] {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(TX.Colors.error).accessibilityHidden(true)
                     Text(error).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -178,7 +184,7 @@ struct TranslationTab: View {
     }
 
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
             Text(label).font(TX.Typography.meta).foregroundStyle(TX.Colors.textSecondary)
             content()
         }

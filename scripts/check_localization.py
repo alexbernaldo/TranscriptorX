@@ -53,6 +53,8 @@ BILINGUAL_PATTERN = re.compile(r"TXL\.|localized\w*\(|\btext\(|isSpanish|whisper
 SPANISH_FILES = {"SpokenPunctuation.swift", "TextCleanupPreferences.swift", "ContextTerms.swift", "SampleAudio.swift", "AppLanguage.swift", "SentenceBoundary.swift", "WordSentenceGrouping.swift"}
 # The same in other files: the names that earlier versions saved, the start of the name of a recording, what the tools answer, and words that are not looked for.
 SPANISH_DATA = {"Ultra Rápido", "Rápido", "Máxima Calidad", "Solo inglés", "Grabación ", "admón", "este vídeo es privado", "no se encontró", "para"}
+# What people say in each language, to be found in the text.
+SPANISH_DATA_FILES = {"SpokenNames.swift"}
 # Notes that the models write for music: they are removed from the text.
 SYMBOL_DATA = {'"♪",', '"♪♪",'}
 
@@ -92,6 +94,8 @@ def incomplete_entries() -> list[str]:
 def written_in_one_language(path: Path) -> list[str]:
     """Spanish literals outside the calls that have both languages. The start of a call can be some lines above."""
     found, depth_lines = [], []
+    if path.name in SPANISH_DATA_FILES:
+        return found
     in_block = False
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         code = re.sub(r"(^|\s)//.*$", "", line)

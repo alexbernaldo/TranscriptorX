@@ -43,7 +43,7 @@ struct ExportSheet: View {
                 .txStyle(TX.Typography.sectionTitle)
                 .foregroundStyle(TX.Colors.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+                .padding(TX.Space.s24)
             TXSeparator()
             HStack(spacing: 0) {
                 formatList
@@ -54,7 +54,7 @@ struct ExportSheet: View {
             }
             TXSeparator()
             footer
-                .padding(20)
+                .padding(TX.Space.s24)
         }
         .frame(width: 760, height: 560)
         .background(TX.Colors.bgElevated)
@@ -87,7 +87,7 @@ struct ExportSheet: View {
             ForEach(ExportKind.Group.allCases, id: \.self) { group in
                 Section(group.title) {
                     ForEach(group.kinds) { k in
-                        HStack(spacing: 6) {
+                        HStack(spacing: TX.Space.s8) {
                             Text(k.name).font(TX.Typography.ui)
                             Text(k.extensionLabel)
                                 .font(TX.Typography.timestamp)
@@ -110,9 +110,9 @@ struct ExportSheet: View {
     @ViewBuilder private var optionsPanel: some View {
         if let batch {
             batchProgress(batch)
-                .padding(20)
+                .padding(TX.Space.s24)
         } else {
-            VStack(alignment: .leading, spacing: TX.Space.s12) {
+            VStack(alignment: .leading, spacing: TX.Space.s16) {
                 if kind == .project {
                     Text(TXL.t("export.project.text", "Guarda la transcripción con su audio para abrirla en otro Mac con Transcriptor X. Para usar el texto en otras apps, elige otro formato."))
                         .foregroundStyle(TX.Colors.textSecondary)
@@ -126,11 +126,14 @@ struct ExportSheet: View {
             }
             .toggleStyle(.checkbox)
             .font(TX.Typography.ui)
-            .padding(TX.Space.s20)
+            .padding(TX.Space.s24)
         }
     }
 
     private var available: [ExportKindOptions.Option] { ExportKindOptions.available(for: kind) }
+
+    /// Of several documents, any can have one.
+    private var hasSummary: Bool { request.isBatch || preview.map { !SummaryOutline(of: $0).isEmpty } == true }
 
     private var hasPickers: Bool {
         hasTranslations || available.contains { [.style, .grouping, .fps].contains($0) }
@@ -161,6 +164,9 @@ struct ExportSheet: View {
 
     private var toggles: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), alignment: .leading)], alignment: .leading, spacing: TX.Space.s8) {
+            if available.contains(.summary), hasSummary {
+                Toggle(TXL.t("export.opt.summary", "Resumen y notas"), isOn: $options.includeSummary)
+            }
             if available.contains(.speakerNames) {
                 Toggle(TXL.t("export.opt.speakerNames", "Nombre del hablante"), isOn: $options.showSpeakerNames)
             }
@@ -183,7 +189,7 @@ struct ExportSheet: View {
     }
 
     private var unnamedSpeakersNote: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
             Image(systemName: "info.circle").foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
             Text(TXL.t("export.unnamedSpeakers", "Hay hablantes sin nombre"))
                 .font(TX.Typography.secondary)
@@ -192,6 +198,7 @@ struct ExportSheet: View {
                 Button(TXL.t("export.nameSpeakers", "Poner nombres")) {
                     dismiss()
                     workspace.open(document: id)
+                    DocumentSessions.shared.session(for: id)?.editor.isNaming = true
                     workspace.showInspector(tab: .speakers)
                 }
                 .buttonStyle(TXBorderlessButtonStyle())
@@ -200,7 +207,7 @@ struct ExportSheet: View {
     }
 
     private func failure(_ message: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
             Image(systemName: "xmark.octagon").foregroundStyle(TX.Colors.error).accessibilityHidden(true)
             Text(message).foregroundStyle(TX.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -261,7 +268,7 @@ struct ExportSheet: View {
     // MARK: Batch progress
 
     private func batchProgress(_ b: BatchState) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
             if !b.finished {
                 Text(TXL.f("export.batch.progress", "Exportando %d de %d", b.done, b.total))
                     .font(TX.Typography.ui.digits)
@@ -274,9 +281,9 @@ struct ExportSheet: View {
                     .font(TX.Typography.uiMedium)
                 DisclosureGroup(TXL.t("export.batch.failures", "Archivos con errores")) {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: TX.Space.s8) {
                             ForEach(Array(b.failures.enumerated()), id: \.offset) { _, f in
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: TX.Space.s4) {
                                     Text(f.0).font(TX.Typography.secondaryMedium)
                                     Text(f.1).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                                 }
@@ -296,8 +303,8 @@ struct ExportSheet: View {
     // MARK: Footer
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(spacing: TX.Space.s8) {
                 if request.isBatch {
                     Text(TXL.t("export.batch.names", "Cada archivo usa el título de su transcripción"))
                         .font(TX.Typography.ui).foregroundStyle(TX.Colors.textSecondary)

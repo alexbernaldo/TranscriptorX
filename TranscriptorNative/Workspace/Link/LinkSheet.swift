@@ -30,12 +30,12 @@ struct LinkSheet: View {
     private var job: TranscriptionJob? { jobId.flatMap { jobs.job($0) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.t("link.title", "Transcribir desde un enlace"))
                 .txStyle(TX.Typography.sectionTitle)
                 .foregroundStyle(TX.Colors.textPrimary)
             if fromScheme && job == nil {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                     Image(systemName: "info.circle").foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
                     Text(TXL.t("link.fromScheme", "Enlace recibido desde otra aplicación. Revísalo antes de continuar."))
                         .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)
@@ -51,7 +51,7 @@ struct LinkSheet: View {
             }
             buttons
         }
-        .padding(20)
+        .padding(TX.Space.s24)
         .frame(width: 520)
         .onAppear {
             if let existingJobId, let existing = jobs.job(existingJobId) {
@@ -79,8 +79,8 @@ struct LinkSheet: View {
     // MARK: Form
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(spacing: TX.Space.s8) {
                 TextField(TXL.t("link.placeholder", "https://"), text: $link)
                     .txField(error: !trimmed.isEmpty && !isValid)
                     .focused($fieldFocused)
@@ -134,7 +134,7 @@ struct LinkSheet: View {
         if isYouTube {
             return method == .subtitles
                 ? TXL.t("link.origin.youtubeSubtitles", "YouTube · subtítulos del vídeo")
-                : TXL.t("link.origin.youtube", "YouTube · descarga con yt-dlp")
+                : TXL.t("link.origin.youtube", "YouTube · se descargará el audio")
         }
         return TXL.t("link.origin.other", "Otro sitio · se descargará el audio")
     }
@@ -143,14 +143,14 @@ struct LinkSheet: View {
 
     private func progressBlock(_ job: TranscriptionJob) -> some View {
         let p = JobPresentation(job)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: TX.Space.s8) {
             Text(trimmed)
                 .font(TX.Typography.technical)
                 .foregroundStyle(TX.Colors.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             if job.subtitlesFallback {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(TX.Colors.warning).accessibilityHidden(true)
                     Text(TXL.t("link.notice.noSubtitles.text", "Este vídeo no tiene subtítulos. Se transcribirá el audio en tu Mac."))
                         .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)

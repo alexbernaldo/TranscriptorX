@@ -46,7 +46,7 @@ final class ModelStorageService: ObservableObject {
         "large-v3": 2969 * 1024 * 1024,
         "parakeet-tdt-0.6b-v3": 480 * 1024 * 1024,
         "parakeet-tdt-0.6b-v2": 480 * 1024 * 1024,
-        "parakeet-ultra": 595 * 1024 * 1024,
+        "parakeet-ultra": 632314500,
         "parakeet-redux": 178 * 1024 * 1024,
         "nemotron-streaming-multilingual-0.6b": 620 * 1024 * 1024,
         "nemotron-streaming-en-0.6b": 620 * 1024 * 1024,
@@ -170,7 +170,11 @@ final class ModelStorageService: ObservableObject {
 
     /// For a button that downloads it.
     nonisolated func downloadSize(of modelId: String) -> String {
-        TXFormat.bytes(Self.manifestEstimates[modelId] ?? (500 * 1024 * 1024))
+        TXFormat.bytes(downloadBytes(of: modelId))
+    }
+
+    nonisolated func downloadBytes(of modelId: String) -> Int64 {
+        Self.manifestEstimates[modelId] ?? 500 * 1024 * 1024
     }
 
     nonisolated func totalStorageUsed() -> Int64 {

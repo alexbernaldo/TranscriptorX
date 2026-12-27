@@ -2,9 +2,9 @@ import CoreML
 import Foundation
 import FluidAudio
 
-/// «Identificar hablantes»: on-device speaker diarization with FluidAudio's offline
-/// pipeline (pyannote community-1 segmentation, WeSpeaker embeddings, VBx clustering,
-/// Core ML).
+/// «Quién habla»: who speaks and when, on this Mac. `TurnsModel` says it for up to eight people; when there are more, or without it,
+/// FluidAudio's offline pipeline (pyannote community-1 segmentation, WeSpeaker embeddings, VBx clustering), whose model is also the
+/// one that knows how a voice sounds.
 ///
 /// The models (Hugging Face `FluidInference/speaker-diarization-coreml`, pinned
 /// revision) are downloaded the first time a transcription asks for speakers and are
@@ -38,7 +38,7 @@ actor SpeakerDiarizationService {
         }
     }
 
-    private var manager: OfflineDiarizerManager?
+    private var models: OfflineDiarizerModels?
 
     /// One speaker at a time: every word goes to a single person (FluidAudio 0.18 overlaps turns by default).
     nonisolated static var configuration: OfflineDiarizerConfig {
@@ -64,8 +64,67 @@ actor SpeakerDiarizationService {
     }
 
     /// Speaker turns of 16 kHz mono samples.
-    func diarize(_ samples: [Float], progress: @escaping @Sendable (Progress) -> Void) async throws -> [SpeakerTurn] {
-        let manager = try await preparedManager(progress: progress)
+    /// - Parameter count: how many people speak, when it is known
+    func diarize(_ samples: [Float], speakers count: Int? = nil, progress: @escaping @Sendable (Progress) -> Void) async throws -> [SpeakerTurn] {
+        if count == 1 { return [SpeakerTurn(start: 0, end: Double(samples.count) / Double(AudioLoader.speechSampleRate), label: "S1")] }
+        if count ?? 0 <= TurnsModel.maximumPeople, let turns = try await turnsOfFew(samples, count: count, progress: progress) {
+            let found = Set(turns.map(\.label)).count
+            guard let count, found > 0, found < count else { return turns }
+            // The user knows that there are more: the other model looks for exactly that many.
+            do {
+                let more = try await turnsOfMany(samples, count: count, isExact: true, progress: progress)
+                return Set(more.map(\.label)).count > found ? more : turns
+            } catch {
+                try Task.checkCancellation()
+                AppLogger.shared.logError(error, context: "Only \(found) speakers of \(count)", category: .transcription)
+                return turns
+            }
+        }
+        return try await turnsOfMany(samples, count: count, isExact: count ?? 0 > TurnsModel.maximumPeople, progress: progress)
+    }
+
+    // MARK: Up to eight people
+
+    /// Nil when it cannot be used. With more people than it knows, unless `count` says so, it still makes fewer mistakes than the other one.
+    private func turnsOfFew(
+        _ samples: [Float], count: Int?, progress: @escaping @Sendable (Progress) -> Void
+    ) async throws -> [SpeakerTurn]? {
+        do {
+            if !TurnsModel.isDownloaded {
+                progress(.downloadingModels(fraction: 0))
+                try await TurnsModel.download { progress(.downloadingModels(fraction: $0)) }
+            }
+            try Task.checkCancellation()
+            let diarizer = try await TurnsModel.load()
+            progress(.analysing(fraction: 0))
+            var probabilities: [Float] = []
+            let block = 30 * AudioLoader.speechSampleRate
+            for start in stride(from: 0, to: samples.count, by: block) {
+                try Task.checkCancellation()
+                diarizer.appendAudio(Array(samples[start..<min(start + block, samples.count)]))
+                for chunk in try diarizer.processBufferedAudio() { probabilities += chunk.probabilities }
+                progress(.analysing(fraction: Double(min(start + block, samples.count)) / Double(samples.count)))
+            }
+            for chunk in try diarizer.finishStream() { probabilities += chunk.probabilities }
+            let turns = SpeakerTurns.turns(
+                probabilities, speakers: TurnsModel.maximumPeople, frameSeconds: TurnsModel.frameSeconds, minimum: TurnsModel.minimumProbability, people: count)
+            let people = Set(turns.map(\.label)).count
+            AppLogger.shared.log("Speaker detection: \(people) people in \(turns.count) turns", category: .transcription)
+            return turns
+        } catch {
+            try Task.checkCancellation()
+            if error is CancellationError { throw error }
+            AppLogger.shared.logError(error, context: "Speakers with the other model", category: .transcription)
+            return nil
+        }
+    }
+
+    // MARK: More people
+
+    private func turnsOfMany(
+        _ samples: [Float], count: Int?, isExact: Bool, progress: @escaping @Sendable (Progress) -> Void
+    ) async throws -> [SpeakerTurn] {
+        let manager = try await preparedManager(count: isExact ? count : nil, progress: progress)
         progress(.analysing(fraction: 0))
         let result: DiarizationResult
         do {
@@ -82,18 +141,21 @@ actor SpeakerDiarizationService {
                 format: "Speaker detection: segmentation %.1f s, voices %.1f s, grouping %.1f s",
                 timings.segmentationSeconds, timings.embeddingExtractionSeconds, timings.speakerClusteringSeconds), category: .transcription)
         }
+        // To ask it for a number of people cuts the voices of a small group anywhere, so there the most alike are joined instead.
+        let voices = SpeakerTurns.join(result.speakerDatabase ?? [:], until: count)
         return result.segments.map {
             SpeakerTurn(start: TimeInterval($0.startTimeSeconds),
                         end: TimeInterval($0.endTimeSeconds),
-                        label: $0.speakerId)
+                        label: voices[$0.speakerId] ?? $0.speakerId)
         }
     }
 
-    private func preparedManager(progress: @escaping @Sendable (Progress) -> Void) async throws -> OfflineDiarizerManager {
-        if let manager { return manager }
-        let manager = OfflineDiarizerManager(config: Self.configuration)
-        manager.initialize(models: try await Self.loadModels(progress: progress))
-        self.manager = manager
+    private func preparedManager(count: Int?, progress: @escaping @Sendable (Progress) -> Void) async throws -> OfflineDiarizerManager {
+        let models: OfflineDiarizerModels
+        if let loaded = self.models { models = loaded } else { models = try await Self.loadModels(progress: progress) }
+        self.models = models
+        let manager = OfflineDiarizerManager(config: count.map(Self.configuration.withSpeakers(exactly:)) ?? Self.configuration)
+        manager.initialize(models: models)
         return manager
     }
 
@@ -122,7 +184,7 @@ actor SpeakerDiarizationService {
 
     /// Frees the Core ML models (memory pressure or when the queue is idle).
     func unload() {
-        manager = nil
+        models = nil
     }
 
     // MARK: Diagnostics

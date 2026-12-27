@@ -14,7 +14,7 @@ struct ContextButton: View {
 
     var body: some View {
         Button { isOpen = true } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: TX.Space.s8) {
                 Image(systemName: context.isEmpty ? "text.badge.plus" : "text.badge.checkmark")
                 if !isShort { Text(TXL.t("context.button", "Contexto")) }
             }
@@ -26,6 +26,33 @@ struct ContextButton: View {
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             ContextEditor(context: $context, audioName: audioName, settings: settings, useInAll: useInAll)
         }
+    }
+}
+
+/// Where the context is written.
+struct ContextField: View {
+    @Binding var context: String
+    let isWriting: FocusState<Bool>.Binding
+
+    var body: some View {
+        TextEditor(text: $context)
+            .font(TX.Typography.ui)
+            .scrollContentBackground(.hidden)
+            .focused(isWriting)
+            .frame(height: 96)
+            .overlay(alignment: .topLeading) {
+                if context.isEmpty {
+                    Text(TXL.t("context.placeholder", "Reunión de Conlumen con Andrés Molina. Hablamos de SLURM, Docker y Kubernetes."))
+                        .font(TX.Typography.ui)
+                        .foregroundStyle(TX.Colors.textTertiary)
+                        .padding(.leading, TX.Space.s4)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, TX.Space.s8)
+            .txField(height: nil)
+            .accessibilityLabel(TXL.t("context.button", "Contexto"))
     }
 }
 
@@ -43,30 +70,13 @@ struct ContextEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: TX.Space.s12) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
+            VStack(alignment: .leading, spacing: TX.Space.s4) {
                 Text(TXL.t("context.title", "¿De qué trata este audio?")).txStyle(TX.Typography.sectionTitle)
                 Text(audioName).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                     .lineLimit(1).truncationMode(.middle)
             }
-            TextEditor(text: $context)
-                .font(TX.Typography.ui)
-                .scrollContentBackground(.hidden)
-                .focused($isWriting)
-                .frame(height: 96)
-                .overlay(alignment: .topLeading) {
-                    if context.isEmpty {
-                        Text(TXL.t("context.placeholder", "Reunión de Conlumen con Andrés Molina. Hablamos de SLURM, Docker y Kubernetes."))
-                            .font(TX.Typography.ui)
-                            .foregroundStyle(TX.Colors.textTertiary)
-                            .padding(.leading, 5)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(.vertical, TX.Space.s8)
-                .txField(height: nil)
-                .accessibilityLabel(TXL.t("context.button", "Contexto"))
+            ContextField(context: $context, isWriting: $isWriting)
             VStack(alignment: .leading, spacing: TX.Space.s8) {
                 Text(note)
                     .font(TX.Typography.secondary)
@@ -74,12 +84,12 @@ struct ContextEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if !terms.isEmpty {
                     ScrollView {
-                        FlowLayout(spacing: 6) {
+                        FlowLayout(spacing: TX.Space.s8) {
                             ForEach(terms, id: \.self) { term in
                                 Text(term)
                                     .font(TX.Typography.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
+                                    .padding(.horizontal, TX.Space.s8)
+                                    .padding(.vertical, TX.Space.s4)
                                     .background(Capsule().fill(TX.Colors.bgControl))
                             }
                         }

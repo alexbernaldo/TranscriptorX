@@ -13,6 +13,8 @@ struct SegmentTextView: NSViewRepresentable {
         var doubtful: [NSRange] = []
         /// Segments chosen with the keyboard, in a paragraph.
         var selected: [NSRange] = []
+        /// Where a mark takes to: orange underline.
+        var underlined: NSRange?
     }
 
     let text: String
@@ -233,6 +235,12 @@ final class SegmentTextContainer: NSView {
                     .underlineColor: TX.NSColors.textSecondary
                 ], forCharacterRange: range)
             }
+        }
+
+        if let range = highlights.underlined, NSMaxRange(range) <= whole.length {
+            manager.addTemporaryAttributes([
+                .underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: NSColor(TX.Colors.accentFill)
+            ], forCharacterRange: range)
         }
 
         // Search matches (amber 30 %, current 60 % with 1 px outline).

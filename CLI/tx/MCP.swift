@@ -30,7 +30,7 @@ func serveMCP() -> Never {
         case "initialize":
             reply(id, [
                 "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18", "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": "transcriptor-x", "version": "5.0.2"],
+                "serverInfo": ["name": "transcriptor-x", "version": "5.2.0"],
             ])
         case "ping": reply(id, [:])
         case "tools/list": reply(id, ["tools": tools])

@@ -49,11 +49,16 @@ public final class MeetingAudioMixer: @unchecked Sendable {
     private let output: ([Float]) -> Void
     /// The microphone and the system of each output, sample by sample, before mixing them.
     private let onTracks: ((_ microphone: [Float], _ system: [Float]) -> Void)?
+    /// The same without the echo in the microphone, for the live text.
+    private let onVoices: ((_ microphone: [Float], _ system: [Float]) -> Void)?
+    /// Used while `emitLock` is held.
+    private let echo: EchoCanceller?
 
     // MARK: - State
 
     private let lock = NSLock()
     private let emitLock = NSLock()
+    private let energyLock = NSLock()
 
     private var systemFIFO: [Float] = []
     private var micAccumulator: [Float] = []
@@ -62,29 +67,33 @@ public final class MeetingAudioMixer: @unchecked Sendable {
 
     public private(set) var energy: [EnergyFrame] {
         get {
-            lock.lock()
-            defer { lock.unlock() }
+            energyLock.lock()
+            defer { energyLock.unlock() }
             return _energy
         }
         set {
-            lock.lock()
-            defer { lock.unlock() }
+            energyLock.lock()
+            defer { energyLock.unlock() }
             _energy = newValue
         }
     }
 
     // MARK: - Init
 
-    public init(
+    init(
         sampleRate: Double = 16000,
         maxSystemBacklog: Int = 8000,
+        echo: EchoCanceller? = nil,
         onTracks: ((_ microphone: [Float], _ system: [Float]) -> Void)? = nil,
+        onVoices: ((_ microphone: [Float], _ system: [Float]) -> Void)? = nil,
         output: @escaping ([Float]) -> Void
     ) {
         self.sampleRate = sampleRate
         self.maxSystemBacklog = maxSystemBacklog
         self.energyWindowSize = max(1, Int(sampleRate * 0.1))
+        self.echo = echo
         self.onTracks = onTracks
+        self.onVoices = onVoices
         self.output = output
     }
 
@@ -103,8 +112,6 @@ public final class MeetingAudioMixer: @unchecked Sendable {
     public func appendMicrophone(_ samples: [Float]) {
         guard !samples.isEmpty else { return }
 
-        let toEmit: [Float]
-
         lock.lock()
         let needed = samples.count
         let available = systemFIFO.count
@@ -120,20 +127,44 @@ public final class MeetingAudioMixer: @unchecked Sendable {
             sysChunk.append(contentsOf: repeatElement(Float(0.0), count: paddingCount))
         }
 
-        var mixed = [Float](repeating: 0.0, count: needed)
-        for i in 0..<needed {
-            mixed[i] = Self.softLimit(samples[i] + sysChunk[i])
-        }
-
-        accumulateEnergyLocked(mic: samples, sys: sysChunk)
-        toEmit = mixed
         // Taken before letting go of the state, so the outputs keep their order.
         emitLock.lock()
         lock.unlock()
-
-        onTracks?(samples, sysChunk)
-        output(toEmit)
+        emit(microphone: samples, system: sysChunk)
         emitLock.unlock()
+    }
+
+    /// Without echo, and with both voices together. `emitLock` is held.
+    private func emit(microphone: [Float], system: [Float]) {
+        guard let echo else { return send(.init(clean: microphone, microphone: microphone, system: system)) }
+        send(echo.process(microphone: microphone, system: system))
+    }
+
+    private func send(_ sound: EchoCanceller.Output) {
+        guard !sound.clean.isEmpty else { return }
+        energyLock.lock()
+        accumulateEnergyLocked(mic: sound.clean, sys: sound.system)
+        energyLock.unlock()
+        onTracks?(sound.microphone, sound.system)
+        onVoices?(sound.clean, sound.system)
+        output(zip(sound.clean, sound.system).map { Self.softLimit($0 + $1) })
+    }
+
+    /// Gives what the echo canceller still has. After this, nothing more is recorded.
+    func finish() {
+        emitLock.lock()
+        defer { emitLock.unlock() }
+        if let echo { send(echo.flush()) }
+    }
+
+    var isInHeadphones: Bool {
+        get { emitLock.withLock { echo?.isBypassed ?? true } }
+        set { emitLock.withLock { echo?.isBypassed = newValue } }
+    }
+
+    /// How much quieter the echo is, in decibels.
+    var echoReduction: Double? {
+        emitLock.withLock { echo.flatMap { $0.after > 0 && $0.before > 0 ? 10 * log10($0.before / $0.after) : nil } }
     }
 
     /// Appends system audio to the system FIFO.
@@ -157,17 +188,9 @@ public final class MeetingAudioMixer: @unchecked Sendable {
 
         let excessMic = [Float](repeating: 0.0, count: excessCount)
 
-        var mixed = [Float](repeating: 0.0, count: excessCount)
-        for i in 0..<excessCount {
-            mixed[i] = Self.softLimit(excessMic[i] + excessSys[i])
-        }
-
-        accumulateEnergyLocked(mic: excessMic, sys: excessSys)
         emitLock.lock()
         lock.unlock()
-
-        onTracks?(excessMic, excessSys)
-        output(mixed)
+        emit(microphone: excessMic, system: excessSys)
         emitLock.unlock()
     }
 
@@ -185,10 +208,12 @@ public final class MeetingAudioMixer: @unchecked Sendable {
     public func reset() {
         lock.lock()
         systemFIFO.removeAll(keepingCapacity: true)
+        lock.unlock()
+        energyLock.lock()
         micAccumulator.removeAll(keepingCapacity: true)
         sysAccumulator.removeAll(keepingCapacity: true)
         _energy.removeAll(keepingCapacity: true)
-        lock.unlock()
+        energyLock.unlock()
     }
 
     /// Encodes energy profile to JSON data formatted as `{"frameSeconds": 0.1, "frames": [...]}`.

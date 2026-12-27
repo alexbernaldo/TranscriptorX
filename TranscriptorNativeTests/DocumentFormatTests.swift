@@ -76,6 +76,7 @@ final class DocumentFormatTests: XCTestCase {
                 let index = Int(Double(editor.visible.count) * part)
                 editor.scrollRequest = .init(id: editor.visible[index].id, anchor: .center, animated: false)
                 try await Task.sleep(for: .milliseconds(700))
+                for _ in 0..<20 where !(250...550).contains(Self.line(of: editor.visible[index].text, in: window) ?? 0) { try await Task.sleep(for: .milliseconds(100)) }
                 let found = try XCTUnwrap(Self.line(of: editor.visible[index].text, in: window), "speakers \(hasSpeakers), \(part)")
                 XCTAssertTrue((250...550).contains(found), "speakers \(hasSpeakers), \(part): \(found)")
             }

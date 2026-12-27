@@ -8,6 +8,14 @@ import EventKit
 final class SettingsNavigator: ObservableObject {
     static let shared = SettingsNavigator()
     @Published var section: SettingsSection = .behavior
+    /// The option that the user has looked for, to show where it is.
+    @Published var highlight: String?
+
+    func show(_ entry: SettingsEntry) {
+        section = entry.section
+        highlight = entry.title
+    }
+
     /// SwiftUI's `openSettings`, registered by the main window. Since macOS 14 the
     /// `showSettingsWindow:` action is ignored, so it is only the fallback.
     var openAction: (() -> Void)?
@@ -24,31 +32,21 @@ final class SettingsNavigator: ObservableObject {
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case behavior, privacy, updates, language, models, text, ai, recording, dictation, captions, export, automation
+    case behavior, privacy, language, models, text, ai, recording, dictation, automation
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .behavior: return TXL.t("settings.behavior", "Comportamiento")
+        case .behavior: return TXL.t("settings.group.general", "General")
         case .models: return TXL.t("settings.models", "Modelos")
         case .language: return TXL.t("settings.language", "Transcripción")
         case .text: return TXL.t("settings.text", "Texto")
         case .recording: return TXL.t("settings.recording", "Grabación")
-        case .export: return TXL.t("settings.export", "Exportación")
-        case .captions: return TXL.t("settings.captions", "Subtítulos en pantalla")
         case .dictation: return TXL.t("settings.dictation", "Dictado")
         case .ai: return TXL.t("settings.ai", "IA")
-        case .automation: return TXL.t("settings.automation", "Automatización")
+        case .automation: return TXL.t("settings.connect", "Exportar y conectar")
         case .privacy: return TXL.t("settings.privacy", "Privacidad")
-        case .updates: return TXL.t("settings.updates", "Actualizaciones")
         }
-    }
-
-    /// The list of Ajustes, by what each section is for.
-    static var groups: [(title: String, sections: [SettingsSection])] {
-        [(TXL.t("settings.group.general", "General"), [.behavior, .privacy, .updates]),
-         (TXL.t("settings.group.transcribe", "Transcribir"), [.language, .models, .text, .ai]),
-         (TXL.t("settings.group.use", "Usar"), [.recording, .dictation, .captions, .export, .automation])]
     }
 
     var icon: String {
@@ -58,13 +56,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .language: return "globe"
         case .text: return "text.alignleft"
         case .recording: return "mic"
-        case .export: return "square.and.arrow.up"
-        case .captions: return "captions.bubble"
         case .dictation: return "keyboard"
         case .ai: return "text.bubble"
-        case .automation: return "folder.badge.gearshape"
+        case .automation: return "square.and.arrow.up"
         case .privacy: return "hand.raised"
-        case .updates: return "arrow.triangle.2.circlepath"
         }
     }
 }
@@ -94,29 +89,33 @@ struct SettingsView: View {
         case .language: LanguageSettings()
         case .text: TextSettingsView()
         case .recording: RecordingSettings()
-        case .export: ExportSettings()
-        case .captions: CaptionsSettings()
         case .dictation: DictationSettings()
         case .ai: AISettings()
         case .automation: AutomationSettings()
         case .privacy: PrivacySettings()
-        case .updates: UpdatesSettings()
         }
     }
 }
 
 struct SettingsList: View {
     @ObservedObject private var navigator = SettingsNavigator.shared
+    @State private var query = ""
+    @State private var chosen: String?
 
     var body: some View {
-        List(selection: Binding(get: { navigator.section }, set: { if let section = $0 { navigator.section = section } })) {
-            ForEach(SettingsSection.groups, id: \.title) { group in
-                Section(group.title) {
-                    ForEach(group.sections) { Label($0.title, systemImage: $0.icon).tag($0) }
+        Group {
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                List(selection: Binding(get: { navigator.section }, set: { if let section = $0 { navigator.section = section; navigator.highlight = nil } })) {
+                    ForEach(SettingsSection.allCases) { Label($0.title, systemImage: $0.icon).font(TX.Typography.ui).tag($0) }
                 }
+            } else {
+                List(selection: $chosen) { SettingsResults(query: query) }
+                    .onChange(of: chosen) { _, id in if let entry = SettingsEntry.all.first(where: { $0.id == id }) { navigator.show(entry) } }
             }
         }
         .listStyle(.sidebar)
+        .searchable(text: $query, placement: .sidebar, prompt: TXL.t("settings.search", "Buscar"))
+        .onSubmit(of: .search) { if let first = SettingsEntry.find(query).first { chosen = first.id } }
     }
 }
 
@@ -138,28 +137,50 @@ private struct ResizableHeight: NSViewRepresentable {
 struct SettingsForm<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
+    @ObservedObject private var navigator = SettingsNavigator.shared
+
     var body: some View {
-        Form { content() }.formStyle(.grouped)
+        ScrollViewReader { proxy in
+            Form { content() }.formStyle(.grouped)
+                .onAppear { show(navigator.highlight, proxy) }
+                .onChange(of: navigator.highlight) { _, title in show(title, proxy) }
+        }
+    }
+
+    private func show(_ title: String?, _ proxy: ScrollViewProxy) {
+        guard let title else { return }
+        // After the folded groups have opened.
+        DispatchQueue.main.async { proxy.scrollTo(title, anchor: .center) }
     }
 }
 
 struct SettingsGroup<Content: View>: View {
     var title: String? = nil
     var footer: String? = nil
+    /// Starts closed: few people need it.
+    var isFolded = false
     @ViewBuilder var content: () -> Content
+    @State private var isOpen = false
+    @ObservedObject private var navigator = SettingsNavigator.shared
 
     var body: some View {
         Section {
-            content()
+            // An empty section loses its header, so the title of a folded one is its first row.
+            if isFolded, let title { TXFoldButton(title: title, isOpen: $isOpen) }
+            if !isFolded || isOpen { content() }
         } header: {
-            if let title { Text(title) }
+            if let title, !isFolded { Text(title).id(title) }
         } footer: {
-            if let footer {
+            if let footer, !isFolded || isOpen {
                 Text(footer).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onAppear(perform: openIfWanted)
+        .onChange(of: navigator.highlight) { _, _ in openIfWanted() }
     }
+
+    private func openIfWanted() { if isFolded, navigator.highlight == title { isOpen = true } }
 }
 
 /// Label and help on the left, control on the right.
@@ -167,14 +188,17 @@ struct SettingsRow<Control: View>: View {
     let label: String
     var help: String? = nil
     @ViewBuilder var control: () -> Control
+    @ObservedObject private var navigator = SettingsNavigator.shared
 
     var body: some View {
         LabeledContent {
             HStack(spacing: TX.Space.s8) { control() }
         } label: {
-            Text(label)
+            Text(label).fontWeight(navigator.highlight == label ? .semibold : nil)
             if let help { Text(help).fixedSize(horizontal: false, vertical: true) }
         }
+        .listRowBackground(navigator.highlight == label ? TX.Colors.selectionRow : nil)
+        .id(label)
         // VoiceOver reads «label, switch, on» as one element (the controls hide their labels).
         .accessibilityElement(children: .combine)
     }
@@ -226,7 +250,7 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 private struct BehaviorSettings: View {
     @EnvironmentObject var localizationManager: LocalizationManager
     @AppStorage("appearanceMode") private var appearance = AppearanceMode.system.rawValue
-    @AppStorage("transcriptSize") private var transcriptSize = TX.TranscriptSize.normal.rawValue
+    @AppStorage(TX.TranscriptSize.key) private var transcriptSize = TX.TranscriptSize.normal.rawValue
     @AppStorage("trashRetentionDays") private var retention = 30
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
     @AppStorage("keepRunningInBackground") private var keepRunning = true
@@ -243,12 +267,9 @@ private struct BehaviorSettings: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .txOnChange(of: appearance) { AppearanceMode.apply(AppearanceMode(rawValue: $0) ?? .system) }
                 }
-                SettingsRow(label: TXL.t("settings.transcriptSize", "Tamaño del texto de transcripción")) {
+                SettingsRow(label: TXL.t("settings.transcriptSize", "Tamaño del texto")) {
                     Picker("", selection: $transcriptSize) {
-                        Text(TXL.t("size.small", "Pequeño")).tag(TX.TranscriptSize.small.rawValue)
-                        Text(TXL.t("size.normal", "Normal")).tag(TX.TranscriptSize.normal.rawValue)
-                        Text(TXL.t("size.large", "Grande")).tag(TX.TranscriptSize.large.rawValue)
-                        Text(TXL.t("size.extraLarge", "Muy grande")).tag(TX.TranscriptSize.extraLarge.rawValue)
+                        ForEach(TX.TranscriptSize.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     .labelsHidden().fixedSize()
                 }
@@ -285,6 +306,7 @@ private struct BehaviorSettings: View {
                     Toggle("", isOn: $announceSegments).toggleStyle(.switch).labelsHidden()
                 }
             }
+            UpdatesSettings()
         }
     }
 }
@@ -302,7 +324,7 @@ private struct LanguageSettings: View {
                 SettingsRow(label: TXL.t("settings.defaultLanguage", "Idioma de transcripción por defecto")) {
                     SpokenLanguagePicker(selection: $defaults.settings.language)
                 }
-                SettingsRow(label: TXL.t("settings.defaultPreset", "Preset por defecto")) {
+                SettingsRow(label: TXL.t("settings.defaultPreset", "Perfil por defecto")) {
                     Picker("", selection: $defaultPreset) {
                         Text(TXL.t("preset.none", "Ninguno")).tag("")
                         ForEach(QuickSettingsModel.presetIds, id: \.self) { Text(QuickSettingsModel.presetTitle($0) ?? $0).tag($0) }
@@ -334,17 +356,6 @@ private struct LanguageSettings: View {
                 SettingsRow(label: OptionName.skipSilences, help: TXL.t("options.vad.help", "Whisper se salta los tramos sin voz, donde suele inventar texto")) {
                     Toggle("", isOn: $defaults.settings.useVAD).toggleStyle(.switch).labelsHidden()
                 }
-                if defaults.settings.useVAD {
-                    SettingsRow(label: TXL.t("settings.vadSensitivity", "Sensibilidad")) {
-                        Slider(value: $defaults.settings.vadThreshold, in: 0.3...0.9, step: 0.1).frame(width: 160)
-                        Text(defaults.settings.vadThreshold.formatted(.number.precision(.fractionLength(1)).locale(TXL.locale))).font(TX.Typography.timestamp).frame(width: 30)
-                    }
-                    SettingsRow(label: TXL.t("settings.vadSilence", "Silencio mínimo")) {
-                        Slider(value: Binding(get: { Double(defaults.settings.vadMinSilenceDuration) }, set: { defaults.settings.vadMinSilenceDuration = Int($0) }),
-                               in: 300...1500, step: 100).frame(width: 160)
-                        Text("\(defaults.settings.vadMinSilenceDuration) ms").font(TX.Typography.timestamp).frame(width: 60)
-                    }
-                }
             }
             SettingsGroup(title: TXL.t("settings.text", "Texto")) {
                 SettingsRow(label: OptionName.speakers,
@@ -365,7 +376,18 @@ private struct LanguageSettings: View {
                 }
             }
             VoicesSettings()
-            SettingsGroup(title: TXL.t("settings.advanced", "Avanzado")) {
+            SettingsGroup(title: TXL.t("settings.advanced", "Avanzado"), isFolded: true) {
+                if defaults.settings.useVAD {
+                    SettingsRow(label: TXL.t("settings.vadSensitivity", "Sensibilidad")) {
+                        Slider(value: $defaults.settings.vadThreshold, in: 0.3...0.9, step: 0.1).frame(width: 160)
+                        Text(defaults.settings.vadThreshold.formatted(.number.precision(.fractionLength(1)).locale(TXL.locale))).font(TX.Typography.timestamp).frame(width: 30)
+                    }
+                    SettingsRow(label: TXL.t("settings.vadSilence", "Silencio mínimo")) {
+                        Slider(value: Binding(get: { Double(defaults.settings.vadMinSilenceDuration) }, set: { defaults.settings.vadMinSilenceDuration = Int($0) }),
+                               in: 300...1500, step: 100).frame(width: 160)
+                        Text("\(defaults.settings.vadMinSilenceDuration) ms").font(TX.Typography.timestamp).frame(width: 60)
+                    }
+                }
                 SettingsRow(label: TXL.t("settings.temperature", "Temperatura"), help: TXL.t("settings.temperature.help", "0 da el resultado más estable.")) {
                     Slider(value: $defaults.settings.temperature, in: 0...1, step: 0.1).frame(width: 160)
                     Text(defaults.settings.temperature.formatted(.number.precision(.fractionLength(1)).locale(TXL.locale))).font(TX.Typography.timestamp).frame(width: 30)
@@ -400,6 +422,7 @@ private struct RecordingSettings: View {
     @ObservedObject private var recorder = SystemAudioRecorder.shared
     @ObservedObject private var defaults = DefaultsModel.shared
     @State private var calendarStatus = EKEventStore.authorizationStatus(for: .event)
+    @AppStorage(FloatingRecordingPanelController.isOnKey) private var showsPanel = true
 
     var body: some View {
         SettingsForm {
@@ -414,14 +437,14 @@ private struct RecordingSettings: View {
                     .labelsHidden().fixedSize()
                 }
                 SettingsRow(label: TXL.t("settings.defaultMic", "Micrófono por defecto")) {
-                    Picker("", selection: Binding(get: { recorder.selectedMicrophone?.id ?? 0 },
-                                                  set: { id in recorder.selectedMicrophone = recorder.availableMicrophones.first { $0.id == id } })) {
-                        ForEach(recorder.availableMicrophones) { Text($0.name).tag($0.id) }
-                    }
-                    .labelsHidden().fixedSize()
+                    MicrophonePicker().fixedSize()
                 }
-                SettingsRow(label: TXL.t("settings.meetings", "Detectar reuniones"),
-                            help: TXL.t("settings.meetings.help", "Avisa desde 5 minutos antes hasta 5 minutos después del inicio, o cuando se abre una app de reuniones.") + " " + calendarLine) {
+                SettingsRow(label: TXL.t("settings.recordingPanel", "Panel flotante al grabar"),
+                            help: TXL.t("settings.recordingPanel.help", "Sale cuando cambias de app. Arrástralo adonde quieras.")) {
+                    Toggle("", isOn: $showsPanel).toggleStyle(.switch).labelsHidden()
+                }
+                SettingsRow(label: TXL.t("settings.meetings", "Avisar cuando empieza una llamada"),
+                            help: TXL.t("settings.meetings.help", "Solo cuando Zoom, Teams, Meet u otra app usa el micrófono. No graba nada sin que lo pidas.") + " " + calendarLine) {
                     Toggle("", isOn: Binding(get: { defaults.settings.autoDetectMeetings }, set: { enabled in
                         defaults.settings.autoDetectMeetings = enabled
                         MeetingWatcherService.shared.start(enabled: enabled)
@@ -430,14 +453,16 @@ private struct RecordingSettings: View {
                     .toggleStyle(.switch).labelsHidden()
                 }
             }
+            LiveSpeakersSettings()
+            CaptionsSettings()
         }
     }
 
     private var calendarLine: String {
         switch calendarStatus {
-        case .fullAccess, .authorized: return TXL.t("settings.calendar.granted", "Calendario: acceso concedido.")
-        case .notDetermined: return TXL.t("settings.calendar.notDetermined", "Calendario: se pedirá al activar la opción.")
-        default: return TXL.t("settings.calendar.denied", "Calendario sin acceso: la detección usa solo las apps de reuniones abiertas.")
+        case .fullAccess, .authorized: return TXL.t("settings.calendar.granted", "El título y los nombres de los invitados salen de tu calendario.")
+        case .notDetermined: return TXL.t("settings.calendar.notDetermined", "Al activarlo, macOS te pedirá acceso al calendario.")
+        default: return TXL.t("settings.calendar.denied", "Sin acceso al calendario, la grabación lleva el nombre de la app.")
         }
     }
 
@@ -446,7 +471,7 @@ private struct RecordingSettings: View {
         guard EKEventStore.authorizationStatus(for: .event) == .notDetermined else { return }
         let alert = NSAlert()
         alert.messageText = TXL.t("permission.calendar.title", "Acceso al calendario")
-        alert.informativeText = TXL.t("permission.calendar.explain", "Para avisarte cuando empiece una reunión, la app lee la hora y el título de tus eventos. No modifica tu calendario.")
+        alert.informativeText = TXL.t("permission.calendar.explain", "La app lee el título y los invitados de la reunión para dar nombre a la grabación y a las voces. No cambia nada en tu calendario.")
         alert.addButton(withTitle: TXL.t("common.continue", "Continuar"))
         alert.addButton(withTitle: TXL.t("common.notNow", "Ahora no")).keyEquivalent = "\u{1b}"
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -464,51 +489,88 @@ private struct RecordingSettings: View {
 
 // MARK: - Exportación
 
+/// The formats whose options the user has changed. The options are in the sheet of Exportar.
 private struct ExportSettings: View {
     @State private var refresh = 0
+
     var body: some View {
-        SettingsForm {
-            SettingsGroup {
-                ForEach(ExportKind.allCases) { kind in
-                    SettingsRow(label: "\(kind.name) · \(kind.extensionLabel)") {
-                        let options = ExportKindOptions.load(kind)
-                    Text(options.summary(for: kind))
-                        .fixedSize()
-                        .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
-                        .id(refresh)
-                    if options != ExportKindOptions() {
+        let changed = ExportKind.allCases.filter { ExportKindOptions.load($0) != ExportKindOptions() }
+        if !changed.isEmpty {
+            SettingsGroup(title: TXL.t("settings.export.changed", "Formatos con tus opciones")) {
+                ForEach(changed) { kind in
+                    SettingsRow(label: "\(kind.name) · \(kind.extensionLabel)", help: ExportKindOptions.load(kind).summary(for: kind)) {
                         Button(TXL.t("settings.export.reset", "Restablecer")) { ExportKindOptions.reset(kind); refresh += 1 }
                             .buttonStyle(TXSecondaryButtonStyle(size: .small))
                     }
                 }
-                }
             }
+            .id(refresh)
         }
     }
 }
 
 // MARK: - Subtítulos en pantalla (spec 6.24)
 
+private struct LiveSpeakersSettings: View {
+    @AppStorage(LiveSpeakers.key) private var isOn = true
+    @State private var progress: Double?
+    @State private var download: Task<Void, Never>?
+
+    var body: some View {
+        SettingsGroup(title: TXL.t("settings.live", "Texto mientras grabas")) {
+            SettingsRow(label: TXL.t("settings.live.speakers", "Separar las voces"), help: help) {
+                if let progress {
+                    ProgressView(value: progress).frame(width: 96)
+                    Button(TXL.t("common.cancel", "Cancelar")) { download?.cancel() }.buttonStyle(TXBorderlessButtonStyle())
+                } else {
+                    Toggle("", isOn: Binding(get: { isOn && TurnsModel.isDownloaded }, set: { $0 ? turnOn() : (isOn = false) }))
+                        .toggleStyle(.switch).labelsHidden()
+                }
+            }
+        }
+    }
+
+    private var help: String {
+        let text = TXL.t("settings.live.speakers.help", "Verás quién dice cada cosa durante la grabación. Al terminar se separan otra vez, con más precisión.")
+        return TurnsModel.isDownloaded ? text : text + " " + TXL.f("settings.live.speakers.download", "Descarga %@.", TXFormat.bytes(TurnsModel.downloadSize))
+    }
+
+    private func turnOn() {
+        guard !TurnsModel.isDownloaded else { return isOn = true }
+        progress = 0
+        download = Task {
+            defer { progress = nil }
+            do {
+                try await TurnsModel.download { fraction in Task { @MainActor in if progress != nil { progress = fraction } } }
+                try Task.checkCancellation()
+                isOn = true
+            } catch {
+                guard !Task.isCancelled else { return }
+                AppLogger.shared.logError(error, context: "Live speakers download", category: .model)
+                WorkspaceState.shared.showToast(ToastItem(icon: .error, text: error.localizedDescription, duration: 8))
+            }
+        }
+    }
+}
+
 private struct CaptionsSettings: View {
     @AppStorage("liveCaptionEnabled") private var enabled = false
     @AppStorage("liveCaptionDelay") private var delay = 2.0
 
     var body: some View {
-        SettingsForm {
-            SettingsGroup {
-                SettingsRow(label: TXL.t("settings.captions", "Subtítulos en pantalla"),
-                            help: TXL.t("settings.captions.help", "Muestran la última frase de la transcripción en curso sobre cualquier app y desaparecen 4 s después.")) {
-                    Toggle("", isOn: $enabled).toggleStyle(.switch).labelsHidden()
-                }
+        SettingsGroup(title: TXL.t("settings.captions", "Subtítulos en pantalla")) {
+            SettingsRow(label: TXL.t("settings.captions.toggle", "Mostrar mientras grabas"),
+                        help: TXL.t("settings.captions.help", "Muestran la última frase de la transcripción en curso sobre cualquier app y desaparecen 4 s después.")) {
+                Toggle("", isOn: $enabled).toggleStyle(.switch).labelsHidden()
+            }
+            if enabled {
                 SettingsRow(label: TXL.t("settings.captions.delay", "Retardo")) {
-                    Slider(value: $delay, in: 1...4, step: 1) { EmptyView() } minimumValueLabel: { Text(verbatim: "1").foregroundStyle(TX.Colors.textSecondary) } maximumValueLabel: { Text(verbatim: "4").foregroundStyle(TX.Colors.textSecondary) }
-                        .frame(width: 180)
+                    Slider(value: $delay, in: 1...4, step: 1).labelsHidden()
+                        .frame(width: 160)
                         .accessibilityValue(TXL.f("settings.captions.delay.value", "%d s", Int(delay)))
                     Text(TXL.f("settings.captions.delay.value", "%d s", Int(delay)))
-                        .font(TX.Typography.technical).frame(width: 34)
+                        .font(TX.Typography.secondary.digits).frame(width: 34)
                 }
-            }
-            SettingsGroup {
                 CaptionText(text: TXL.t("settings.captions.sample", "Así se verán los subtítulos"))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, TX.Space.s16)
@@ -598,7 +660,7 @@ private struct DictationSettings: View {
                 }
             }
 
-            SettingsGroup(title: TXL.t("settings.dictation.group.sound", "Micrófono y sonido")) {
+            SettingsGroup(title: TXL.t("settings.dictation.group.sound", "Micrófono y sonido"), isFolded: true) {
                 SettingsRow(label: TXL.t("settings.dictation.microphone", "Micrófono")) {
                     Picker("", selection: $microphone) {
                         Text(TXL.t("settings.dictation.microphone.default", "El del sistema")).tag("")
@@ -645,11 +707,11 @@ private struct DictationSettings: View {
                     }
                 }
                 if !SimpleModels.isOn, model == "base", !hasSeenFastDictationNotice {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: TX.Space.s8) {
                         Text(TXL.t("settings.dictation.fastSuggestion", "Hay un modelo de dictado más rápido y preciso: Rápido (Parakeet)."))
                             .font(TX.Typography.secondary)
                             .foregroundStyle(TX.Colors.textPrimary)
-                        HStack(spacing: 8) {
+                        HStack(spacing: TX.Space.s8) {
                             Button(TXL.t("settings.dictation.changeToFast", "Cambiar a Rápido")) {
                                 model = ModelEngineSettings.fastModelId
                                 hasSeenFastDictationNotice = true
@@ -676,7 +738,7 @@ private struct DictationSettings: View {
                     Toggle("", isOn: $spokenPunctuation).toggleStyle(.switch).labelsHidden()
                 }
                 SettingsRow(label: TXL.t("settings.dictation.polish_ai", "Pulir con IA"),
-                            help: TXL.t("settings.dictation.polish_ai.help", "Corrige puntuación y mayúsculas con el modelo de la pestaña IA. Tarda un poco más en pegar.")) {
+                            help: TXL.t("settings.dictation.polish_ai.help", "Corrige puntuación y mayúsculas con la IA de Ajustes › IA. Tarda un poco más en pegar.")) {
                     Toggle("", isOn: $polishWithAI).toggleStyle(.switch).labelsHidden()
                 }
                 .disabled(ai.availability != .available)
@@ -699,7 +761,7 @@ private struct DictationSettings: View {
 
             DictationStylesSettings()
 
-            SettingsGroup(title: TXL.t("settings.dictation.group.insert", "Pegado")) {
+            SettingsGroup(title: TXL.t("settings.dictation.group.insert", "Pegado"), isFolded: true) {
                 SettingsRow(label: TXL.t("settings.dictation.insertion", "Cómo llega el texto"), help: insertionHelp) {
                     Picker("", selection: $insertion) {
                         Text(TXL.t("settings.dictation.insertion.paste", "Pegar")).tag(DictationPreferences.Insertion.paste.rawValue)
@@ -731,7 +793,7 @@ private struct DictationSettings: View {
                 }
             }
 
-            SettingsGroup(title: TXL.t("settings.dictation.group.history", "Historial"), footer: historyNote) {
+            SettingsGroup(title: TXL.t("settings.dictation.group.history", "Historial"), footer: historyNote, isFolded: true) {
                 SettingsRow(label: TXL.t("settings.dictation.retention", "Guardar los dictados"),
                             help: TXL.t("settings.dictation.retention.help", "Para recuperar un dictado si no se pegó bien. Se guardan solo en este Mac y se borran solos.")) {
                     Picker("", selection: $retention) {
@@ -743,8 +805,8 @@ private struct DictationSettings: View {
                 }
                 if !historyStore.entries.isEmpty {
                     ForEach(historyStore.entries.prefix(5)) { entry in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: TX.Space.s8) {
+                            VStack(alignment: .leading, spacing: TX.Space.s4) {
                                 Text(entry.text)
                                     .font(TX.Typography.secondary)
                                     .foregroundStyle(TX.Colors.textPrimary)
@@ -772,7 +834,7 @@ private struct DictationSettings: View {
                 }
             }
 
-            SettingsGroup(title: TXL.t("settings.dictation.group.indicator", "Indicador")) {
+            SettingsGroup(title: TXL.t("settings.dictation.group.indicator", "Indicador"), isFolded: true) {
                 SettingsRow(label: TXL.t("settings.dictation.overlay", "Dónde aparece"),
                             help: TXL.t("settings.dictation.overlay.help", "La cápsula que dice «Escuchando…». Los avisos de permisos aparecen siempre.")) {
                     Picker("", selection: $overlay) {
@@ -858,7 +920,7 @@ private struct ShortcutRecorder: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: TX.Space.s8) {
             Button {
                 listening ? stop() : start()
             } label: {
@@ -866,7 +928,7 @@ private struct ShortcutRecorder: View {
                     .font(TX.Typography.secondaryMedium.digits)
                     .foregroundStyle(TX.Colors.textPrimary)
                     .frame(minWidth: 120)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, TX.Space.s8)
                     .frame(height: TX.Size.control)
                     .background(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous).fill(TX.Colors.bgControl))
                     .overlay(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous)
@@ -928,6 +990,7 @@ private struct ShortcutRecorder: View {
 
 private struct AISettings: View {
     @ObservedObject private var ai = AIController.shared
+    @AppStorage(AIController.summarisesAlwaysKey) private var summarisesAlways = false
     var body: some View {
         SettingsForm {
             SettingsGroup {
@@ -958,6 +1021,12 @@ private struct AISettings: View {
                 ProcessingLine(work: .ai, place: ai.place)
                 CloudPermissionNotice()
             }
+            SettingsGroup(title: TXL.t("ai.summary", "Resumen")) {
+                SettingsRow(label: TXL.t("ai.summary.always", "Resumir siempre al terminar"),
+                            help: TXL.t("ai.summary.always.help", "Cada transcripción nueva se guarda con su resumen.")) {
+                    Toggle("", isOn: $summarisesAlways).toggleStyle(.switch).labelsHidden()
+                }
+            }
             NotesTemplatesSettings()
         }
         .onAppear { ai.check() }
@@ -979,15 +1048,15 @@ private struct AutomationSettings: View {
     var body: some View {
         SettingsForm {
             SettingsGroup(title: TXL.t("automation.folders", "Carpetas vigiladas"),
-                          footer: TXL.t("automation.folders.note", "Los archivos nuevos se transcriben con el preset por defecto y aparecen en En proceso. El SRT automático se guarda junto al archivo original.")) {
+                          footer: TXL.t("automation.folders.note", "Los archivos nuevos se transcriben con el perfil por defecto y aparecen en En proceso. El SRT automático se guarda junto al archivo original.")) {
                 if folders.folders.isEmpty {
                     Text(TXL.t("automation.folders.empty", "No hay carpetas vigiladas."))
                         .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                 }
                 ForEach(folders.folders, id: \.self) { folder in
-                    HStack(spacing: 10) {
+                    HStack(spacing: TX.Space.s8) {
                         Image(systemName: "folder").foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: TX.Space.s4) {
                             Text(TXFormat.displayPath(folder.path))
                                 .font(TX.Typography.technical).lineLimit(1).truncationMode(.middle)
                             Text(state(of: folder))
@@ -1019,8 +1088,9 @@ private struct AutomationSettings: View {
                 }
             }
             NotesDestinationSettings()
+            ExportSettings()
             SettingsGroup(title: TXL.t("automation.cli", "Línea de comandos"),
-                          footer: TXL.t("automation.cli.note", "tx usa Transcriptor X, que debe estar abierto.")) {
+                          footer: TXL.t("automation.cli.note", "tx usa Transcriptor X, que debe estar abierto."), isFolded: true) {
                 SettingsRow(label: TXL.t("automation.cli.tool", "Herramienta tx"),
                             help: CLIInstall.isInstalled ? nil : TXL.t("automation.cli.install.help", "Se instala desde el repositorio del proyecto con el script de instalación.")) {
                     Text(CLIInstall.isInstalled ? TXL.f("automation.cli.installed", "Instalada en %@", "~/.local/bin/tx") : TXL.t("cli.notInstalled", "No instalada"))
@@ -1050,7 +1120,7 @@ private struct AutomationSettings: View {
                     .buttonStyle(TXSecondaryButtonStyle())
                 }
             }
-            SettingsGroup(title: TXL.t("automation.links", "Enlaces transcriptorx://")) {
+            SettingsGroup(title: TXL.t("automation.links", "Enlaces transcriptorx://"), isFolded: true) {
                 copyLine("transcriptorx://transcribe?url=…", note: TXL.t("automation.links.transcribe", "Abre el sheet de enlace con la URL preparada"))
                 copyLine("transcriptorx://open", note: TXL.t("automation.links.open", "Muestra la ventana"))
             }
@@ -1059,7 +1129,7 @@ private struct AutomationSettings: View {
 
     private func copyLine(_ command: String, note: String? = nil) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: TX.Space.s4) {
                 Text(command).font(TX.Typography.technical).textSelection(.enabled)
                 if let note { Text(note).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary) }
             }
@@ -1095,29 +1165,21 @@ private struct PrivacySettings: View {
             SettingsGroup {
                 Text(TXL.t("privacy.lead", "Transcriptor X procesa el audio, el texto y la IA en este Mac."))
                     .font(TX.Typography.uiMedium)
-                bullet(TXL.t("privacy.noAccounts", "Sin cuentas"))
-                bullet(TXL.t("privacy.noTelemetry", "Sin telemetría ni analíticas"))
-                bullet(TXL.t("privacy.noRemoteConfig", "Sin configuración remota"))
-                bullet(TXL.t("privacy.voices", "Las voces que reconoce solo se guardan si lo activas, y se quedan en este Mac"))
+                Text(TXL.t("privacy.none", "No hay cuentas, telemetría, analíticas ni configuración remota."))
+                Text(TXL.t("privacy.voices", "Las voces que reconoce solo se guardan si lo activas, y se quedan en este Mac"))
             }
             SettingsGroup(title: TXL.t("privacy.connections", "Cuándo se conecta a internet"),
                           footer: TXL.t("privacy.localAI", "Ollama y LM Studio se contactan dentro del Mac. Ollama también tiene modelos en la nube: la app no les envía nada hasta que lo permites.")) {
-                bullet(TXL.t("privacy.link", "Al descargar un enlace que pegas"))
-                bullet(TXL.t("privacy.model", "Al descargar un modelo que eliges"))
-                bullet(TXL.t("privacy.languageModel", "La primera vez que detecta el idioma, para descargar su modelo (Hugging Face)"))
-                bullet(TXL.t("privacy.speakerModel", "La primera vez que identificas hablantes, para descargar su modelo (Hugging Face)"))
-                bullet(TXL.t("privacy.cloudAI", "Si permites un modelo de Ollama en la nube, cada vez que le pides algo sobre un texto"))
-                bullet(TXL.t("privacy.updates", "Una vez al día, para comprobar si hay actualizaciones (Sparkle)"))
+                Text(TXL.t("privacy.link", "Al descargar un enlace que pegas"))
+                Text(TXL.t("privacy.model", "Al descargar un modelo que eliges"))
+                Text(TXL.t("privacy.languageModel", "La primera vez que detecta el idioma, para descargar su modelo (Hugging Face)"))
+                Text(TXL.t("privacy.speakerModel", "La primera vez que identificas hablantes, para descargar su modelo (Hugging Face)"))
+                Text(TXL.t("privacy.cloudAI", "Si permites un modelo de Ollama en la nube, cada vez que le pides algo sobre un texto"))
+                Text(TXL.t("privacy.updates", "Una vez al día, para comprobar si hay actualizaciones (Sparkle)"))
             }
         }
     }
 
-    private func bullet(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "checkmark").font(TX.Typography.meta).foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
-            Text(text).font(TX.Typography.ui)
-        }
-    }
 }
 
 // MARK: - Actualizaciones (spec 6.27)
@@ -1126,13 +1188,11 @@ private struct UpdatesSettings: View {
     @ObservedObject private var updater = UpdaterModel.shared
 
     var body: some View {
-        SettingsForm {
-            SettingsGroup {
-                SettingsRow(label: statusText) {
-                    Button(TXL.t("updates.checkNow", "Buscar ahora")) { updater.checkForUpdates() }
-                        .buttonStyle(TXSecondaryButtonStyle())
-                        .disabled(updater.isChecking)
-                }
+        SettingsGroup(title: TXL.t("settings.updates", "Actualizaciones")) {
+            SettingsRow(label: statusText) {
+                Button(TXL.t("updates.checkNow", "Buscar ahora")) { updater.checkForUpdates() }
+                    .buttonStyle(TXSecondaryButtonStyle())
+                    .disabled(updater.isChecking)
             }
         }
     }

@@ -65,7 +65,9 @@ extension TX {
         static let bgControlHover = c(0x3C3C3C, 0xDEDEDE)
         static let bgHover = overlay(dark: 0.05, light: 0.04)
         static let bgPressed = overlay(dark: 0.09, light: 0.08)
-        static let separator = c(0x2E2E2E, 0xE2E2E2)
+        static let separator = Color(nsColor: .tx(dark: NSColor(txHex: 0x2E2E2E), light: NSColor(txHex: 0xE2E2E2),
+                                                  darkContrast: NSColor(txHex: 0x6A6A6A),
+                                                  lightContrast: NSColor(txHex: 0x8C8C8C)))
         static let border = Color(nsColor: .tx(dark: NSColor(txHex: 0x3D3D3D), light: NSColor(txHex: 0xD0D0D0),
                                                darkContrast: NSColor(txHex: 0x6A6A6A),
                                                lightContrast: NSColor(txHex: 0x8C8C8C)))
@@ -111,7 +113,8 @@ extension TX {
     /// AppKit versions of the tokens used by AppKit-drawn views (dynamic per appearance).
     enum NSColors {
         static let textPrimary = NSColor.tx(dark: Palette.paper, light: Palette.ink)
-        static let textSecondary = NSColor.tx(dark: NSColor(txHex: 0xABABAB), light: NSColor(txHex: 0x565656))
+        static let textSecondary = NSColor.tx(dark: NSColor(txHex: 0xABABAB), light: NSColor(txHex: 0x565656),
+                                              darkContrast: NSColor(txHex: 0xD0D0D0), lightContrast: NSColor(txHex: 0x333333))
         static let accentText = NSColor.tx(dark: NSColor(txHex: 0xFF8533), light: NSColor(txHex: 0xB84300))
         static let wordActive = NSColor.tx(dark: Palette.orangeX.withAlphaComponent(0.34), light: Palette.orangeX.withAlphaComponent(0.20))
         static let searchMatch = NSColor.tx(dark: NSColor(txHex: 0xF2B441), light: NSColor(txHex: 0x9A6400))
@@ -153,8 +156,8 @@ extension TX {
             let f = Font.system(size: size, weight: weight, design: design)
             return tabular ? f.monospacedDigit() : f
         }
-        /// About 75–80 characters per line.
-        var readingWidth: CGFloat { size * 36 }
+        /// About 70 characters per line.
+        var readingWidth: CGFloat { size * 34 }
         /// The text with its times and margins: a job and its document use the same, so nothing jumps when it ends.
         func columnWidth(withTimes: Bool = true) -> CGFloat {
             readingWidth + (withTimes ? Size.timestampGutter : 0) + Size.segmentMargin + 2 * Space.s32
@@ -173,35 +176,68 @@ extension TX {
         }
     }
 
+    /// Every text of the interface follows «Tamaño del texto»: that is why these are not constants.
     enum Typography {
-        static let display = TextStyle(size: 26, lineHeight: 32, weight: .semibold)
-        static let documentTitle = TextStyle(size: 20, lineHeight: 26, weight: .semibold)
-        static let sectionTitle = TextStyle(size: 15, lineHeight: 20, weight: .semibold)
-        static let transcript = TextStyle(size: 15, lineHeight: 24, weight: .regular)
-        static let ui = TextStyle(size: 13, lineHeight: 18, weight: .regular)
-        static let uiMedium = TextStyle(size: 13, lineHeight: 18, weight: .medium)
-        static let uiSemibold = TextStyle(size: 13, lineHeight: 18, weight: .semibold)
-        static let secondary = TextStyle(size: 12, lineHeight: 16, weight: .regular)
-        static let secondaryMedium = TextStyle(size: 12, lineHeight: 16, weight: .medium)
-        static let meta = TextStyle(size: 11, lineHeight: 14, weight: .medium, tabular: true)
-        static let timestamp = TextStyle(size: 11, lineHeight: 14, weight: .medium, design: .monospaced, tabular: true)
-        static let technical = TextStyle(size: 12, lineHeight: 16, weight: .regular, design: .monospaced)
-        static let caption = TextStyle(size: 22, lineHeight: 28, weight: .semibold)
-        static let playerTime = TextStyle(size: 13, lineHeight: 18, weight: .regular, design: .monospaced, tabular: true)
+        /// How much bigger than usual the interface is. The window is drawn again when it changes.
+        nonisolated(unsafe) static var scale = TranscriptSize.saved.scale
+
+        private static func style(
+            _ size: CGFloat, _ lineHeight: CGFloat, _ weight: Font.Weight, design: Font.Design = .default, tabular: Bool = false
+        ) -> TextStyle {
+            // Half a point: a screen draws nothing finer.
+            TextStyle(size: (size * scale * 2).rounded() / 2, lineHeight: (lineHeight * scale).rounded(), weight: weight, design: design, tabular: tabular)
+        }
+
+        static var display: TextStyle { style(26, 32, .semibold) }
+        static var documentTitle: TextStyle { style(20, 24, .semibold) }
+        static var sectionTitle: TextStyle { style(15, 20, .semibold) }
+        static var transcript: TextStyle { TranscriptSize.saved.style }
+        static var ui: TextStyle { style(13, 20, .regular) }
+        static var uiMedium: TextStyle { style(13, 20, .medium) }
+        static var uiSemibold: TextStyle { style(13, 20, .semibold) }
+        static var secondary: TextStyle { style(12, 18, .regular) }
+        static var secondaryMedium: TextStyle { style(12, 18, .medium) }
+        static var meta: TextStyle { style(11, 16, .medium, tabular: true) }
+        static var timestamp: TextStyle { style(11, 16, .medium, design: .monospaced, tabular: true) }
+        static var technical: TextStyle { style(12, 18, .regular, design: .monospaced) }
+        static var caption: TextStyle { style(22, 28, .semibold) }
+        static var playerTime: TextStyle { style(13, 20, .regular, design: .monospaced, tabular: true) }
         /// Elapsed time of a recording.
-        static let clock = TextStyle(size: 15, lineHeight: 20, weight: .medium, design: .monospaced, tabular: true)
-        static let icon = TextStyle(size: 15, lineHeight: 20, weight: .regular)
-        static let emptyIcon = TextStyle(size: 40, lineHeight: 48, weight: .regular)
+        static var clock: TextStyle { style(15, 20, .medium, design: .monospaced, tabular: true) }
+        static var icon: TextStyle { style(15, 20, .regular) }
+        static var emptyIcon: TextStyle { style(40, 48, .regular) }
     }
 
-    /// Transcript size setting (Ajustes › Comportamiento, spec 3.2).
+    /// «Tamaño del texto» (Ajustes › General): the transcript, and with it the interface.
     enum TranscriptSize: String, CaseIterable, Identifiable {
         case small, normal, large, extraLarge
+        static let key = "transcriptSize"
+        static var saved: TranscriptSize { UserDefaults.standard.string(forKey: key).flatMap(TranscriptSize.init) ?? .normal }
+
         var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .small: return TXL.t("size.small", "Pequeño")
+            case .normal: return TXL.t("size.normal", "Normal")
+            case .large: return TXL.t("size.large", "Grande")
+            case .extraLarge: return TXL.t("size.extraLarge", "Muy grande")
+            }
+        }
+
+        /// How much the rest of the interface grows.
+        var scale: CGFloat {
+            switch self {
+            case .small, .normal: return 1
+            case .large: return 1.12
+            case .extraLarge: return 1.25
+            }
+        }
+
         var style: TextStyle {
             switch self {
             case .small: return TextStyle(size: 13, lineHeight: 21, weight: .regular)
-            case .normal: return Typography.transcript
+            case .normal: return TextStyle(size: 15, lineHeight: 24, weight: .regular)
             case .large: return TextStyle(size: 17, lineHeight: 27, weight: .regular)
             case .extraLarge: return TextStyle(size: 20, lineHeight: 31, weight: .regular)
             }
@@ -221,13 +257,28 @@ extension View {
     }
 }
 
+/// Draws what is inside with the size of text that the user has chosen, and again when it changes.
+struct TextSized<Content: View>: View {
+    @AppStorage(TX.TranscriptSize.key) private var saved = TX.TranscriptSize.normal.rawValue
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let size = TX.TranscriptSize(rawValue: saved) ?? .normal
+        TX.Typography.scale = size.scale
+        return content()
+            // The controls of the system do not read the tokens.
+            .font(TX.Typography.ui)
+            .id(size.scale)
+    }
+}
+
 // MARK: Geometry
 
 extension TX {
+    /// The only distances between things. What needs another one is in the wrong place.
     enum Space {
-        static let s2: CGFloat = 2, s4: CGFloat = 4, s8: CGFloat = 8, s12: CGFloat = 12
-        static let s16: CGFloat = 16, s20: CGFloat = 20, s24: CGFloat = 24, s32: CGFloat = 32
-        static let s40: CGFloat = 40, s48: CGFloat = 48
+        static let s4: CGFloat = 4, s8: CGFloat = 8, s16: CGFloat = 16, s24: CGFloat = 24
+        static let s32: CGFloat = 32, s48: CGFloat = 48, s64: CGFloat = 64
     }
 
     enum Radius {
@@ -241,25 +292,28 @@ extension TX {
     }
 
     enum Size {
-        static let controlSmall: CGFloat = 22
-        static let control: CGFloat = 28
-        static let controlLarge: CGFloat = 36
-        static let iconRow: CGFloat = 13
-        static let iconToolbar: CGFloat = 15
-        static let iconSidebar: CGFloat = 16
+        /// What holds text grows with it.
+        static func scaled(_ size: CGFloat) -> CGFloat { (size * Typography.scale).rounded() }
+
+        static var controlSmall: CGFloat { scaled(22) }
+        static var control: CGFloat { scaled(28) }
+        static var controlLarge: CGFloat { scaled(36) }
+        static var iconRow: CGFloat { scaled(13) }
+        static var iconToolbar: CGFloat { scaled(15) }
+        static var iconSidebar: CGFloat { scaled(16) }
         static let iconEmpty: CGFloat = 40
-        static let minHit: CGFloat = 28
-        static let historyRow: CGFloat = 52
-        static let historyRowSearch: CGFloat = 72
-        static let queueRow: CGFloat = 56
-        static let settingsRow: CGFloat = 36
-        static let timestampGutter: CGFloat = 72
+        static var minHit: CGFloat { scaled(28) }
+        static var historyRow: CGFloat { scaled(52) }
+        static var historyRowSearch: CGFloat { scaled(72) }
+        static var queueRow: CGFloat { scaled(56) }
+        static var settingsRow: CGFloat { scaled(36) }
+        static var timestampGutter: CGFloat { scaled(72) }
         /// Star and menu of a segment, at the right of the text.
-        static let segmentMargin: CGFloat = 60
+        static var segmentMargin: CGFloat { scaled(60) }
         static let toolbar: CGFloat = 52
-        static let compactBar: CGFloat = 44
-        static let playerBar: CGFloat = 56
-        static let playerBarCompact: CGFloat = 44
+        static var compactBar: CGFloat { scaled(44) }
+        static var playerBar: CGFloat { scaled(56) }
+        static var playerBarCompact: CGFloat { scaled(44) }
         static let sidebar: CGFloat = 260
         static let sidebarMin: CGFloat = 220
         static let sidebarMax: CGFloat = 360
@@ -273,7 +327,7 @@ extension TX {
 
     enum Window {
         static let initial = CGSize(width: 1280, height: 820)
-        static let minimum = CGSize(width: 720, height: 520)
+        static let minimum = CGSize(width: 760, height: 520)
         static let compactHeight: CGFloat = 600
     }
 }

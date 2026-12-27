@@ -153,6 +153,8 @@ final class TranscriptionStorage {
 
         let fileExtension = sourceURL.pathExtension
         let destinationURL = audioFolder.appendingPathComponent("\(transcriptionId.uuidString).\(fileExtension)")
+        // A recording that was kept to transcribe it later is already there.
+        guard destinationURL.standardizedFileURL != sourceURL.standardizedFileURL else { return destinationURL }
 
         do {
             // Remove existing file if any
@@ -173,7 +175,7 @@ final class TranscriptionStorage {
     func deleteAudioFile(for transcriptionId: UUID) {
         let folder = storageDirectory.appendingPathComponent("audio", isDirectory: true)
         let files = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.deletingPathExtension().lastPathComponent == transcriptionId.uuidString {
+        for file in files where file.lastPathComponent.hasPrefix(transcriptionId.uuidString + ".") {
             do {
                 try fileManager.removeItem(at: file)
                 AppLogger.shared.log("Deleted audio file: \(file.lastPathComponent)", category: .app)

@@ -346,7 +346,6 @@ final class DictationManager: ObservableObject {
     private var isStarting = false
     private var pendingCancel = false
     private var previousSource: SystemAudioRecorder.AudioSource?
-    private var previousMicrophone: SystemAudioRecorder.AudioDevice??
 
     private func startDictation(editing selected: SelectedText? = nil) async {
         guard !isDictating, !isStarting else { return }
@@ -437,25 +436,20 @@ final class DictationManager: ObservableObject {
 
     /// The microphone chosen in Ajustes › Dictado (or the current system default when empty).
     private func selectDictationMicrophone() {
-        recorder.refreshMicrophoneList()
         let name = DictationPreferences.microphone
-        let target: SystemAudioRecorder.AudioDevice?
-        if name.isEmpty {
-            target = recorder.availableMicrophones.first(where: { $0.isDefault })
-                ?? recorder.availableMicrophones.first
-        } else {
-            target = recorder.availableMicrophones.first(where: { $0.name == name })
-        }
+        let chosen = name.isEmpty ? nil : recorder.availableMicrophones.first { $0.name == name }
+        guard name.isEmpty || chosen != nil else { return }
+        let target = SystemAudioRecorder.microphone(chosen: chosen?.uid, among: recorder.availableMicrophones)
         guard let device = target else { return }
-        previousMicrophone = .some(recorder.selectedMicrophone)
+        recorder.followsChosenMicrophone = false
         recorder.selectedMicrophone = device
     }
 
     private func restoreRecorder() {
         if let previousSource { recorder.selectedSource = previousSource }
-        if let previousMicrophone { recorder.selectedMicrophone = previousMicrophone }
         previousSource = nil
-        previousMicrophone = nil
+        recorder.followsChosenMicrophone = true
+        recorder.useChosenMicrophone()
     }
 
     private func stopAndTranscribe(discard: Bool) async {

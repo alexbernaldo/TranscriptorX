@@ -10,12 +10,13 @@ struct RecordingTime<Content: View>: View {
     var body: some View { content(meter.seconds) }
 }
 
-/// `LevelFragments` for a recording, which can last hours: the bars follow the microphone without SwiftUI.
+/// The last moments of what is heard, as a wave that goes to the left. A recording can last hours, so SwiftUI does not draw it.
 struct RecordingLevel: View {
+    var level = SystemAudioRecorder.shared.meter.level
     let height: CGFloat
 
     var body: some View {
-        LevelBars(level: SystemAudioRecorder.shared.meter.level, color: TX.Colors.accentFill)
+        LevelBars(level: level, color: TX.Colors.accentFill)
             .frame(width: LevelBarsView.width, height: height)
             .accessibilityHidden(true)
     }
@@ -34,8 +35,14 @@ private struct LevelBars: NSViewRepresentable {
 }
 
 final class LevelBarsView: NSView {
-    static let width: CGFloat = 5 * 3 + 4 * 2
-    private let bars = (0..<LevelFragments.shape.count).map { _ in CALayer() }
+    private static let count = 7
+    private static let barWidth: CGFloat = 3
+    private static let step: CGFloat = 5
+    /// Below this, there is only the noise of the room.
+    private static let quiet: Float = 0.12
+    static let width = CGFloat(count) * step - (step - barWidth)
+    private let bars = (0..<count).map { _ in CALayer() }
+    private(set) var levels = [Float](repeating: 0, count: count)
     private var observation: AnyCancellable?
     var color = NSColor.clear { didSet { if color != oldValue { needsDisplay = true } } }
 
@@ -43,7 +50,7 @@ final class LevelBarsView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         bars.forEach { layer?.addSublayer($0) }
-        observation = level.sink { [weak self] in self?.show($0) }
+        observation = level.sink { [weak self] in self?.add($0) }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -56,16 +63,21 @@ final class LevelBarsView: NSView {
 
     override func layout() {
         super.layout()
-        withoutAnimation { bars.forEach { $0.cornerRadius = 1.5 } }
-        show(0)
+        withoutAnimation { bars.forEach { $0.cornerRadius = Self.barWidth / 2 } }
+        show()
     }
 
-    private func show(_ level: Float) {
+    private func add(_ level: Float) {
+        levels = levels.dropFirst() + [min(max(level, 0), 1)]
+        show()
+    }
+
+    private func show() {
         withoutAnimation {
             for (index, bar) in bars.enumerated() {
-                let height = LevelFragments.barHeight(index, level: level, of: bounds.height)
-                bar.frame = CGRect(x: CGFloat(index) * 5, y: (bounds.height - height) / 2, width: 3, height: height)
-                bar.opacity = LevelFragments.isActive(index, level: level) ? 1 : 0.3
+                let level = levels[index], height = max(Self.barWidth, bounds.height * CGFloat(level))
+                bar.frame = CGRect(x: CGFloat(index) * Self.step, y: (bounds.height - height) / 2, width: Self.barWidth, height: height)
+                bar.opacity = level > Self.quiet ? 1 : 0.3
             }
         }
     }

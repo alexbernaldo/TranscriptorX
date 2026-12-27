@@ -19,12 +19,12 @@ enum SidebarID: Hashable {
 }
 
 enum InspectorTab: String, CaseIterable, Identifiable {
-    case speakers, ai, translation, details
+    case ai, speakers, translation, details
     var id: String { rawValue }
     var title: String {
         switch self {
         case .speakers: return TXL.t("inspector.tab.speakers", "Hablantes")
-        case .ai: return TXL.t("inspector.tab.ai", "IA")
+        case .ai: return TXL.t("ai.summary", "Resumen")
         case .translation: return TXL.t("inspector.tab.translation", "Traducción")
         case .details: return TXL.t("inspector.tab.details", "Detalles")
         }
@@ -96,6 +96,10 @@ struct ImportChip: Identifiable, Equatable {
 extension String {
     /// Nil when it says nothing.
     var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+extension Array {
+    var nonEmpty: [Element]? { isEmpty ? nil : self }
 }
 
 // MARK: - Sheets
@@ -259,7 +263,7 @@ final class WorkspaceState: ObservableObject {
         if let tab = inspectorTabs[document] { return tab }
         if let raw = UserDefaults.standard.string(forKey: "inspector.tab.\(document.uuidString)"),
            let tab = InspectorTab(rawValue: raw) { return tab }
-        return .speakers
+        return .ai
     }
 
     func setInspectorTab(_ tab: InspectorTab, for document: UUID) {
@@ -341,7 +345,7 @@ final class WorkspaceState: ObservableObject {
             // The user is on that job: the document replaces the progress view (200 ms fade).
             withAnimation(.easeOut(duration: 0.2)) { open(document: c.id) }
             DocumentFocus.shared.pendingFocusFirstSegment = c.id
-        } else {
+        } else if route != .document(c.id) {
             // Never switch documents without being asked.
             showToast(ToastItem(icon: .success,
                                 text: TXL.f("toast.jobReady", "%@ está lista", c.title),

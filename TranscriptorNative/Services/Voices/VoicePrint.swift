@@ -16,7 +16,7 @@ struct VoicePrint: Equatable {
 /// The voice of one speaker of a recording.
 struct HeardVoice: Equatable {
     /// Two pieces of a person are above it, and almost no piece of another one is.
-    private static let samePerson: Float = 0.45
+    static let samePerson: Float = 0.45
     /// With less in common, the text gives this speaker the words of someone else too.
     private static let minimumShare = 0.85
 
@@ -26,16 +26,20 @@ struct HeardVoice: Equatable {
     /// The mean of the pieces, each one with the weight of its length. Nil when they are not of one person.
     init?(pieces: [(seconds: TimeInterval, vector: [Float])]) {
         let pieces = pieces.compactMap { piece in Self.unit(piece.vector).map { (seconds: piece.seconds, vector: $0) } }
-        // The piece that is most like the other ones says whose voice it is.
-        let likeOthers = pieces.map { one in pieces.reduce(Float(0)) { $0 + Float($1.seconds) * Self.likeness(one.vector, $1.vector) } }
-        guard let most = likeOthers.max(), let main = likeOthers.firstIndex(of: most) else { return nil }
-        let near = pieces.filter { Self.likeness($0.vector, pieces[main].vector) >= Self.samePerson }
-        guard let center = Self.mean(of: near) else { return nil }
+        guard let center = Self.mainVoice(of: pieces) else { return nil }
         let own = pieces.filter { Self.likeness($0.vector, center) >= Self.samePerson }
         let total = pieces.reduce(0) { $0 + $1.seconds }
         seconds = own.reduce(0) { $0 + $1.seconds }
         guard seconds >= total * Self.minimumShare, let vector = Self.mean(of: own) else { return nil }
         self.vector = vector
+    }
+
+    /// The voice of most of the pieces, although there are some of other people.
+    static func mainVoice(of pieces: [(seconds: TimeInterval, vector: [Float])]) -> VoicePrint.Vector? {
+        // The piece that is most like the other ones says whose voice it is.
+        let likeOthers = pieces.map { one in pieces.reduce(Float(0)) { $0 + Float($1.seconds) * likeness(one.vector, $1.vector) } }
+        guard let most = likeOthers.max(), let main = likeOthers.firstIndex(of: most) else { return nil }
+        return mean(of: pieces.filter { likeness($0.vector, pieces[main].vector) >= samePerson })
     }
 
     /// 1 for the same voice; around 0 for two that have nothing in common.
@@ -52,7 +56,7 @@ struct HeardVoice: Equatable {
         return unit(sum)
     }
 
-    private static func unit(_ vector: [Float]) -> VoicePrint.Vector? {
+    static func unit(_ vector: [Float]) -> VoicePrint.Vector? {
         let length = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()
         return length > 0 ? vector.map { $0 / length } : nil
     }

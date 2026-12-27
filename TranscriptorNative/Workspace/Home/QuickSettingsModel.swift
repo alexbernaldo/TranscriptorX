@@ -48,17 +48,23 @@ final class QuickSettingsModel: ObservableObject {
         guard syncsWithDefaults, !isPulling else { return }
         isPulling = true
         defer { isPulling = false }
-        if DefaultsModel.shared.settings != settings { DefaultsModel.shared.settings = settings }
+        saveDefaults()
         let preset = presetId ?? ""
         if UserDefaults.standard.string(forKey: "defaults.preset") ?? "" != preset {
             UserDefaults.standard.set(preset, forKey: "defaults.preset")
         }
     }
 
+    private func saveDefaults() {
+        let saved = settings.withoutOwnDetails
+        if DefaultsModel.shared.settings != saved { DefaultsModel.shared.settings = saved }
+    }
+
     /// Ajustes changed a default: take it, and recompute whether a preset still applies.
     private func pullDefaults() {
         guard !isPulling else { return }
-        let saved = DefaultsModel.shared.settings
+        var saved = DefaultsModel.shared.settings
+        saved.speakerCount = settings.speakerCount
         guard saved != settings else { return }
         isPulling = true
         defer { isPulling = false }
@@ -76,7 +82,7 @@ final class QuickSettingsModel: ObservableObject {
         defer { isPulling = false }
         if Self.presetIds.contains(preset) {
             apply(preset: preset)
-            if DefaultsModel.shared.settings != settings { DefaultsModel.shared.settings = settings }
+            saveDefaults()
         } else {
             presetId = nil
         }
@@ -220,7 +226,7 @@ final class QuickSettingsModel: ObservableObject {
         if s.isolateVoice { tags.append(OptionName.isolateVoice) } else if s.deepfilter { tags.append(OptionName.reduceNoise) }
         if s.normalize { tags.append(OptionName.evenVolume) }
         if s.useVAD { tags.append(OptionName.skipSilences) }
-        if s.enableDiarization { tags.append(OptionName.speakers) }
+        if s.enableDiarization { tags.append(s.speakerCount.map(SpeakerCountPicker.title) ?? OptionName.speakers) }
         if s.translate { tags.append(OptionName.translate) }
         return tags
     }
@@ -254,9 +260,9 @@ enum ModelCapabilities {
 
     /// Help under «Identificar hablantes»: what happens the first time.
     static var speakersHelp: String {
-        SpeakerDiarizationService.areModelsDownloaded
+        TurnsModel.isDownloaded
             ? TXL.t("options.speakers.help", "Detecta quién habla en este Mac. Funciona en cualquier idioma.")
-            : TXL.t("options.speakers.helpDownload", "Detecta quién habla en este Mac. La primera vez descarga el modelo de hablantes.")
+            : TXL.f("options.speakers.helpDownload", "Detecta quién habla en este Mac. La primera vez descarga %@.", TXFormat.bytes(TurnsModel.downloadSize))
     }
 
     /// Help of voice isolation: what it is for and what happens the first time.

@@ -192,14 +192,14 @@ final class TranscriptionDatabase {
         guard let db, let stmt = prepare("""
             INSERT INTO transcriptions
                 (id, payload, title, created_at, duration, is_favorite, language, deleted_at, model_id, engine,
-                 speaker_count, has_favorites, source_url)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 speaker_count, has_favorites, source_url, speaker_names)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 payload = excluded.payload, title = excluded.title, created_at = excluded.created_at,
                 duration = excluded.duration, is_favorite = excluded.is_favorite, language = excluded.language,
                 deleted_at = excluded.deleted_at, model_id = excluded.model_id, engine = excluded.engine,
                 speaker_count = excluded.speaker_count, has_favorites = excluded.has_favorites,
-                source_url = excluded.source_url;
+                source_url = excluded.source_url, speaker_names = excluded.speaker_names;
         """) else { return false }
         defer { sqlite3_finalize(stmt) }
         let item = HistoryItem(t)
@@ -216,6 +216,7 @@ final class TranscriptionDatabase {
         bind(stmt, 11, item.speakerCount)
         bind(stmt, 12, item.hasFavorites ? 1 : 0)
         if let source = t.sourceURL { bind(stmt, 13, source.absoluteString) } else { bindNull(stmt, 13) }
+        bind(stmt, 14, item.speakerNames.joined(separator: Self.nameSeparator))
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             AppLogger.shared.log("SQLite upsert error: \(String(cString: sqlite3_errmsg(db)))", level: .error, category: .app)
             return false
@@ -275,7 +276,9 @@ final class TranscriptionDatabase {
 
     // MARK: - List
 
-    private static let itemColumns = "id, title, created_at, duration, speaker_count, has_favorites, source_url, language"
+    private static let itemColumns = "id, title, created_at, duration, speaker_count, has_favorites, source_url, language, speaker_names"
+    /// Nobody writes a line break in a name.
+    private static let nameSeparator = "\n"
     /// Marks a row whose document cannot be read, so it is left out of the list.
     private static let unreadable = -1
 
@@ -301,7 +304,8 @@ final class TranscriptionDatabase {
             id: id, title: string(at: stmt, 1) ?? "", createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2)),
             duration: sqlite3_column_double(stmt, 3), speakerCount: Int(sqlite3_column_int(stmt, 4)),
             hasFavorites: sqlite3_column_int(stmt, 5) != 0, sourceURL: string(at: stmt, 6).flatMap(URL.init(string:)),
-            language: string(at: stmt, 7) ?? "")
+            language: string(at: stmt, 7) ?? "",
+            speakerNames: (string(at: stmt, 8) ?? "").components(separatedBy: Self.nameSeparator).filter { !$0.isEmpty })
     }
 
     /// Papelera, de la borrada más tarde a la más antigua (días restantes, spec 6.14).
@@ -328,7 +332,7 @@ final class TranscriptionDatabase {
         var isChanged = false
         while true {
             let completed: Int = queue.sync {
-                guard let stmt = prepare("SELECT id, payload FROM transcriptions WHERE speaker_count IS NULL LIMIT \(batch);") else { return 0 }
+                guard let stmt = prepare("SELECT id, payload FROM transcriptions WHERE speaker_count IS NULL OR speaker_names IS NULL LIMIT \(batch);") else { return 0 }
                 var rows: [(id: String, transcription: Transcription?)] = []
                 while sqlite3_step(stmt) == SQLITE_ROW {
                     rows.append((string(at: stmt, 0) ?? "", decodePayload(at: stmt, column: 1)))
@@ -345,13 +349,14 @@ final class TranscriptionDatabase {
     }
 
     private func completeRow(_ id: String, with transcription: Transcription?) -> Bool {
-        guard let stmt = prepare("UPDATE transcriptions SET speaker_count = ?, has_favorites = ?, source_url = ? WHERE id = ?;") else { return false }
+        guard let stmt = prepare("UPDATE transcriptions SET speaker_count = ?, has_favorites = ?, source_url = ?, speaker_names = ? WHERE id = ?;") else { return false }
         defer { sqlite3_finalize(stmt) }
         let item = transcription.map(HistoryItem.init)
         bind(stmt, 1, item?.speakerCount ?? Self.unreadable)
         bind(stmt, 2, item?.hasFavorites == true ? 1 : 0)
         if let source = transcription?.sourceURL { bind(stmt, 3, source.absoluteString) } else { bindNull(stmt, 3) }
-        bind(stmt, 4, id)
+        bind(stmt, 4, (item?.speakerNames ?? []).joined(separator: Self.nameSeparator))
+        bind(stmt, 5, id)
         return sqlite3_step(stmt) == SQLITE_DONE
     }
 
@@ -441,7 +446,7 @@ final class TranscriptionDatabase {
         while !Task.isCancelled {
             switch sqlite3_step(stmt) {
             case SQLITE_ROW:
-                if let item = item(at: stmt) { rows.append(Found(item: item, text: string(at: stmt, 8) ?? "")) }
+                if let item = item(at: stmt) { rows.append(Found(item: item, text: string(at: stmt, 9) ?? "")) }
             case SQLITE_DONE:
                 return rows
             default:

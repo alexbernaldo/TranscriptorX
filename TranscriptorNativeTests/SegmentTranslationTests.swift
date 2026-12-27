@@ -191,7 +191,7 @@ final class SegmentTranslationTests: XCTestCase {
         let model = SegmentRowModel(
             segment: segment, showsSpeaker: false, speakerName: nil, stackedTimestamp: false, style: TX.TranscriptSize.normal.style,
             display: display, documentDuration: 2, isSelected: false, hasFocus: false, isEditing: false,
-            isPlaying: false, matches: [], currentMatch: nil, saveFailed: false, isStartEstimated: false, flashes: false, showsTimes: false)
+            isPlaying: false, matches: [], currentMatch: nil, saveFailed: false, isStartEstimated: false, flashes: false, isUnderlined: false, showsTimes: false)
         return SegmentRow(editor: editor, model: model, timesPopoverFor: .constant(nil))
     }
 

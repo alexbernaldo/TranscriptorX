@@ -56,7 +56,7 @@ struct TextSettingsView: View {
 
             // Group 2: Ignored phrases
             SettingsGroup(title: TXL.t("settings.text.ignored.group", "Frases que se ignoran")) {
-                HStack(spacing: 12) {
+                HStack(spacing: TX.Space.s8) {
                     Text(TXL.t("settings.text.ignored.custom", "Frases personalizadas"))
                         .font(TX.Typography.ui)
                         .foregroundStyle(TX.Colors.textPrimary)
@@ -70,7 +70,7 @@ struct TextSettingsView: View {
                 }
 
                 if !userIgnored.isEmpty {
-                    FlowLayout(spacing: 6) {
+                    FlowLayout(spacing: TX.Space.s8) {
                         ForEach(userIgnored, id: \.self) { phrase in
                             RemovableTag(text: phrase) { removeUserIgnored(phrase) }
                         }
@@ -78,13 +78,13 @@ struct TextSettingsView: View {
                 }
 
                 DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 8) {
-                        FlowLayout(spacing: 6) {
+                    VStack(alignment: .leading, spacing: TX.Space.s8) {
+                        FlowLayout(spacing: TX.Space.s8) {
                             ForEach(activeDefaults, id: \.self) { phrase in
                                 RemovableTag(text: phrase) { removeDefault(phrase) }
                             }
                         }
-                        .padding(.top, 4)
+                        .padding(.top, TX.Space.s4)
 
                         HStack {
                             Spacer()
@@ -105,7 +105,7 @@ struct TextSettingsView: View {
             // Group 3: Replacements
             SettingsGroup(title: TXL.t("settings.text.replacements.title", "Reemplazos")) {
                 ForEach($replacements) { $item in
-                    HStack(spacing: 8) {
+                    HStack(spacing: TX.Space.s8) {
                         TextField("", text: $item.original, prompt: Text(TXL.t("settings.text.replace.original", "Texto original")))
                             .textFieldStyle(.roundedBorder)
                             .labelsHidden()
@@ -146,7 +146,7 @@ struct TextSettingsView: View {
                     Toggle("", isOn: $caseSensitive).toggleStyle(.switch).labelsHidden()
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: TX.Space.s8) {
                     Spacer()
                     Button(TXL.t("settings.text.import", "Importar…")) {
                         importReplacements()
@@ -268,9 +268,9 @@ private struct VocabularyEditor: View {
     @State private var draft = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(spacing: TX.Space.s8) {
+                VStack(alignment: .leading, spacing: TX.Space.s4) {
                     Text(TXL.t("settings.dictation.words", "Palabras que debe conocer"))
                         .font(TX.Typography.ui).foregroundStyle(TX.Colors.textPrimary)
                     Text(TXL.t("settings.dictation.words.help", "Nombres, marcas o términos técnicos, escritos como quieres verlos. Para archivos y dictado."))
@@ -285,7 +285,7 @@ private struct VocabularyEditor: View {
                     .accessibilityLabel(TXL.t("settings.dictation.words.placeholder", "Añadir palabra"))
             }
             if !words.isEmpty {
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: TX.Space.s8) {
                     ForEach(words, id: \.self) { word in
                         RemovableTag(text: word) { remove(word) }
                     }
@@ -329,7 +329,7 @@ private struct RemovableTag: View {
             .foregroundStyle(TX.Colors.textSecondary)
             .accessibilityLabel(TXL.f("settings.text.ignored.remove", "Quitar %@", text))
         }
-        .padding(.leading, 8)
+        .padding(.leading, TX.Space.s8)
         .background(Capsule().fill(TX.Colors.bgControl))
     }
 }

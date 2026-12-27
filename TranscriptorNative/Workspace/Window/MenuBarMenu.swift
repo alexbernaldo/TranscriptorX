@@ -74,9 +74,15 @@ struct MenuBarMenu: View {
             Divider()
         }
         if recording.isRecording {
+            Button(recording.phase == .paused ? TXL.t("recording.resume", "Seguir grabando") : TXL.t("recording.pause", "Pausar")) {
+                recording.phase == .paused ? recording.resume() : recording.pause()
+            }
             Button { recording.stop() } label: {
                 RecordingTime { Text(TXL.f("menubar.stopRecording", "Detener grabación · %@", TXFormat.clock($0))) }
             }
+            Toggle(TXL.t("menubar.recordingPanel", "Mostrar el panel de grabación"), isOn: Binding(
+                get: { FloatingRecordingPanelController.isOn && !FloatingRecordingPanelController.shared.isHiddenByUser },
+                set: { FloatingRecordingPanelController.shared.setHidden(!$0) }))
         } else {
             Button(TXL.t("record.button", "Grabar")) {
                 if recording.isConfigured { recording.start() } else {
@@ -160,7 +166,7 @@ struct MenuBarLabel: View {
     @ObservedObject private var state = MenuBarState.shared
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: TX.Space.s4) {
             Image(nsImage: CruceRenderer.menuBarImage(state: state.icon))
             if state.isRecording {
                 RecordingTime { Text(TXFormat.clock($0)).monospacedDigit() }
@@ -181,7 +187,7 @@ enum MeetingActions {
 
     static func postBanner(title: String?, app: String) {
         guard !RecordingController.shared.isRecording else { return }
-        let text = title.map { TXL.f("meeting.banner.event", "%@ · %@ está abierto", $0, app) } ?? TXL.f("meeting.banner.app", "%@ está abierto", app)
+        let text = title.map { TXL.f("meeting.banner.event", "%@ · llamada en %@", $0, app) } ?? TXL.f("meeting.banner.app", "Llamada en %@", app)
         WorkspaceState.shared.post(BannerItem(key: "meeting", kind: .meeting, title: text,
                                               actions: [BannerAction(title: TXL.t("meeting.recordNow", "Grabar ahora"), isPrimary: true) { recordNow() }]))
     }

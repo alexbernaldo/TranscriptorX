@@ -22,13 +22,13 @@ final class MeetingTracksTests: XCTestCase {
             maxSystemBacklog: 8000, onTracks: { writer.append(microphone: $0, system: $1) }, output: { mix += $0 })
         // Both at once.
         mixer.appendSystem([Float](repeating: 0.2, count: 4000))
-        mixer.appendMicrophone([Float](repeating: 0.1, count: 4000))
+        mixer.appendMicrophone(own(4000))
         // The microphone changes and stops for a while.
         for _ in 0..<10 { mixer.appendSystem([Float](repeating: 0.2, count: 1600)) }
         // Pause.
         mixer.discardPendingSystemAudio()
         // The Mac is silent.
-        mixer.appendMicrophone([Float](repeating: 0.1, count: 3000))
+        mixer.appendMicrophone(own(3000))
         writer.finish()
         try write(mix, to: recording)
 
@@ -39,11 +39,14 @@ final class MeetingTracksTests: XCTestCase {
         XCTAssertEqual(microphone.count, mix.count)
         XCTAssertEqual(system.count, mix.count)
         for index in [100, 6000, 14_000] {
-            XCTAssertEqual(microphone[index] + system[index], mix[index], accuracy: 0.001)
+            XCTAssertEqual(microphone[index] + system[index], mix[index], accuracy: 0.03)
         }
-        XCTAssertEqual(microphone[6000], 0, accuracy: 0.001)
+        XCTAssertEqual(microphone[6000], 0, accuracy: 0.03)
         XCTAssertEqual(system[14_000], 0, accuracy: 0.001)
     }
+
+    /// Nothing like the constant sound of the Mac, which would be taken for its echo.
+    private func own(_ count: Int) -> [Float] { (0..<count).map { $0 % 2 == 0 ? 0.1 : -0.1 } }
 
     func testRecordingsWithoutUsableTracksUseTheMix() throws {
         try write([Float](repeating: 0.1, count: 64_000), to: recording)

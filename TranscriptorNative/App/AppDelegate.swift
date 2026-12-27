@@ -71,7 +71,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.bool(forKey: "dictationEnabled") {
             MainActor.assumeIsolated { DictationManager.shared.registerHotKey() }
         }
-        DispatchQueue.global(qos: .utility).async { JobWorkspace.removeLeftovers() }
+        DispatchQueue.global(qos: .utility).async {
+            JobWorkspace.removeLeftovers()
+            RecordingCompanions.removeWaiting()
+        }
         MainActor.assumeIsolated {
             DictationHistoryStore.shared.startPurgeTimer()
             DictationReadiness.shared.refresh(after: DictationReadiness.launchDelay)

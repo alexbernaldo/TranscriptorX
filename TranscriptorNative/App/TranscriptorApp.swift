@@ -97,7 +97,7 @@ struct TranscriptorApp: App {
     var body: some Scene {
         // One window (spec 4): 1280 × 820 initial, 720 × 520 minimum.
         Window("Transcriptor X", id: WindowCoordinator.mainWindowID) {
-            MainWindowView()
+            TextSized { MainWindowView() }
                 .id(localizationManager.appLanguage.rawValue)
                 .environmentObject(workspace)
                 .environmentObject(localizationManager)
@@ -121,7 +121,7 @@ struct TranscriptorApp: App {
         .menuBarExtraStyle(.menu)
 
         Settings {
-            SettingsView()
+            TextSized { SettingsView() }
                 .environmentObject(localizationManager)
                 .environment(\.locale, localizationManager.locale)
                 .tint(TX.Colors.accentFill)

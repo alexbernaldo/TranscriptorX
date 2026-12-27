@@ -9,7 +9,7 @@ struct PDFExportGenerator: ExportGenerator {
     private static let keepWithNext = NSAttributedString.Key("keepWithNext")
 
     func generate(from document: ExportDocument) throws -> Data {
-        guard !document.isEmpty else { throw ExportError.noContent }
+        guard !document.isEmpty || !document.summary.isEmpty else { throw ExportError.noContent }
         let body = attributedBody(of: document)
         if document.isRightToLeft { Self.readFromRight(body) }
         let framesetter = CTFramesetterCreateWithAttributedString(body)
@@ -96,6 +96,8 @@ struct PDFExportGenerator: ExportGenerator {
         add(document.title + "\n", Self.attributes(.systemFont(ofSize: 20, weight: .bold), after: 6))
         add(document.details.joined(separator: "  ·  ") + "\n", Self.attributes(.systemFont(ofSize: 9.5), gray: 0.4, after: 18))
 
+        addSummary(document.summary, add)
+
         guard !document.segments.isEmpty else {
             for paragraph in document.paragraphs { add(paragraph + "\n", Self.attributes(.systemFont(ofSize: 11), after: 9)) }
             return body
@@ -120,6 +122,30 @@ struct PDFExportGenerator: ExportGenerator {
             add(segment.text.replacingOccurrences(of: "\n", with: "\u{2028}") + "\n", text)
         }
         return body
+    }
+
+    private func addSummary(_ summary: SummaryOutline, _ add: (String, [NSAttributedString.Key: Any]) -> Void) {
+        guard !summary.isEmpty else { return }
+        func heading(_ text: String, size: CGFloat, before: CGFloat) {
+            var attributes = Self.attributes(.systemFont(ofSize: size, weight: .semibold), after: 6, before: before)
+            attributes[Self.keepWithNext] = true
+            add(text + "\n", attributes)
+        }
+        for line in summary.lines {
+            switch line.kind {
+            case .title: heading(line.text, size: 15, before: 16)
+            case .heading: heading(line.text, size: 12, before: 10)
+            case .item(let level):
+                let item = Self.attributes(.systemFont(ofSize: 11), after: 4, indent: CGFloat(level + 1) * 14)
+                add(String(repeating: "\t", count: level) + "•\t", item)
+                if let person = line.person { add(person + ": ", item.merging([.font: NSFont.systemFont(ofSize: 11, weight: .semibold)]) { $1 }) }
+                add(line.text, item)
+                if let time = line.time { add("  " + time, Self.attributes(.monospacedDigitSystemFont(ofSize: 9, weight: .regular), gray: 0.45, after: 4, indent: CGFloat(level + 1) * 14)) }
+                add("\n", item)
+            case .text: add(line.text + "\n", Self.attributes(.systemFont(ofSize: 11), after: 6))
+            }
+        }
+        heading(SummaryOutline.transcript, size: 15, before: 24)
     }
 
     /// The six colours of the speakers, dark enough to read them on paper.

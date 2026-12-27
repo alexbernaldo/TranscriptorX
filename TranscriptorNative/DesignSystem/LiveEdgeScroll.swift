@@ -48,7 +48,7 @@ private struct TrackedLiveEdgeScroll<Content: View>: View {
                 if !isFollowing {
                     Button(TXL.t("live.toEnd", "Ir al final")) { position.scrollTo(edge: .bottom) }
                         .buttonStyle(PillButtonStyle())
-                        .padding(.bottom, TX.Space.s12)
+                        .padding(.bottom, TX.Space.s16)
                 }
             }
     }

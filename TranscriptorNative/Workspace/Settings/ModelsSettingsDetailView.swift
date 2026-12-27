@@ -152,8 +152,8 @@ struct ModelsSettingsDetailView: View {
 
     private func row(_ model: ModelDescriptor) -> some View {
         let isDownloaded = storage.isDownloaded(model.id)
-        return HStack(spacing: TX.Space.s12) {
-            VStack(alignment: .leading, spacing: 2) {
+        return HStack(spacing: TX.Space.s8) {
+            VStack(alignment: .leading, spacing: TX.Space.s4) {
                 HStack(spacing: TX.Space.s8) {
                     Text(ModelCatalog.formattedName(for: model.id, showTechnical: prefs.showTechnicalNames))
                         .font(TX.Typography.uiMedium)
@@ -162,8 +162,8 @@ struct ModelsSettingsDetailView: View {
                         Text(badge)
                             .font(TX.Typography.meta)
                             .foregroundStyle(TX.Colors.textSecondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, TX.Space.s8)
+                            .padding(.vertical, TX.Space.s4)
                             .background(Capsule().fill(TX.Colors.bgControl))
                     }
                 }
@@ -319,7 +319,7 @@ struct ModelsSettingsDetailView: View {
                 label: TXL.f("models.storage.total", "Espacio total usado: %@", storage.formattedTotalStorageUsed()),
                 help: TXL.t("models.storage.help", "Carpeta local con los archivos binarios y modelos compilados.")
             ) {
-                HStack(spacing: 8) {
+                HStack(spacing: TX.Space.s8) {
                     Menu(TXL.t("common.showInFinder", "Mostrar en Finder")) {
                         Button { storage.revealStorageFolder(engine: .whisper) } label: { Text(verbatim: "Whisper") }
                         Button { storage.revealStorageFolder(engine: .parakeet) } label: { Text(verbatim: "Parakeet · Nemotron · Cohere") }
@@ -334,7 +334,7 @@ struct ModelsSettingsDetailView: View {
             }
         }
 
-        if VoiceIsolationModel.isDownloaded || SpokenLanguageDetector.isDownloaded || TextEmbedder.isDownloaded {
+        if VoiceIsolationModel.isDownloaded || SpokenLanguageDetector.isDownloaded || TextEmbedder.isDownloaded || TurnsModel.isDownloaded {
             SettingsGroup {
                 if TextEmbedder.isDownloaded {
                     smallModel(TXL.t("models.meaning.title", "Modelo para preguntar al historial"), bytes: TextEmbedder.downloadSize, delete: TextEmbedder.delete)
@@ -342,6 +342,9 @@ struct ModelsSettingsDetailView: View {
                 if VoiceIsolationModel.isDownloaded {
                     smallModel(TXL.t("models.voice.title", "Modelo para aislar la voz"), bytes: VoiceIsolationModel.downloadSize,
                                delete: VoiceIsolationModel.delete)
+                }
+                if TurnsModel.isDownloaded {
+                    smallModel(TXL.t("models.speakers.title", "Modelo para saber quién habla"), bytes: TurnsModel.downloadSize, delete: TurnsModel.delete)
                 }
                 if SpokenLanguageDetector.isDownloaded {
                     smallModel(TXL.t("models.language.title", "Modelo para detectar el idioma"), bytes: SpokenLanguageDetector.downloadSize,
@@ -394,7 +397,7 @@ struct SimpleModelList<Trailing: View>: View {
             ForEach(SimpleModels.all) { model in
                 let isMissingOS = model.minOS > Self.osVersion
                 TXChoiceRow(isSelected: assignment == .model(model.id), action: { assignment = .model(model.id) }) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: TX.Space.s4) {
                         Text(model.displayName).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
                         Text(isMissingOS ? ModelIncompatibility.needsOS(model.minOS).reason : model.subtitle)
                             .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)
@@ -424,7 +427,7 @@ private struct ModelLicencesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.t("models.licenses.title", "Licencias de los modelos")).txStyle(TX.Typography.sectionTitle)
-            VStack(alignment: .leading, spacing: TX.Space.s12) {
+            VStack(alignment: .leading, spacing: TX.Space.s16) {
                 licence("Whisper (tiny, base, small, medium, large)", license: "MIT", author: "OpenAI / ggerganov", url: URL(string: "https://github.com/openai/whisper/blob/main/LICENSE"))
                 licence("Parakeet TDT (v3, v2, Ultra, Redux)", license: "CC-BY-4.0", author: "NVIDIA / FluidInference / moondream", url: URL(string: "https://creativecommons.org/licenses/by/4.0/"))
                 licence("Nemotron 3.5 ASR Streaming", license: "OpenMDW 1.1", author: "NVIDIA / FluidInference", url: URL(string: "https://openmdw.ai/license/1-1/"))
@@ -448,14 +451,14 @@ private struct ModelLicencesSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(TX.Space.s20)
+        .padding(TX.Space.s24)
         .frame(width: 520)
     }
 
     private func licence(_ name: String, license: String, author: String, url: URL?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
             Text(name).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
-            HStack(spacing: 4) {
+            HStack(spacing: TX.Space.s4) {
                 Text(author).foregroundStyle(TX.Colors.textSecondary)
                 if let url { Link(license, destination: url) }
             }

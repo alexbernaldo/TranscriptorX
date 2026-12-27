@@ -49,9 +49,9 @@ struct WizardView: View {
             case .welcome: welcome
             case .ready: ready
             }
-            Spacer(minLength: TX.Space.s24)
             buttons
-                .padding(.bottom, TX.Space.s32)
+                .padding(.top, TX.Space.s32)
+            Spacer(minLength: TX.Space.s24)
         }
         .frame(maxWidth: 560)
         .padding(.horizontal, TX.Space.s32)
@@ -78,7 +78,7 @@ struct WizardView: View {
     private var language: some View {
         VStack(alignment: .leading, spacing: TX.Space.s24) {
             WelcomeSymbol()
-            VStack(alignment: .leading, spacing: TX.Space.s12) {
+            VStack(alignment: .leading, spacing: TX.Space.s16) {
                 Text(TXL.t("wizard.language.title", "Elige tu idioma"))
                     .txStyle(TX.Typography.display)
                     .foregroundStyle(TX.Colors.textPrimary)
@@ -98,7 +98,7 @@ struct WizardView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: TX.Space.s24) {
-            VStack(alignment: .leading, spacing: TX.Space.s12) {
+            VStack(alignment: .leading, spacing: TX.Space.s16) {
                 Text(TXL.t("wizard.welcome.title", "Transcribe audio y vídeo en este Mac"))
                     .txStyle(TX.Typography.display)
                     .foregroundStyle(TX.Colors.textPrimary)
@@ -114,8 +114,8 @@ struct WizardView: View {
                         .font(TX.Typography.secondary.digits).foregroundStyle(TX.Colors.textSecondary)
                 }
             } else {
-                HStack(spacing: TX.Space.s12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: TX.Space.s8) {
+                    VStack(alignment: .leading, spacing: TX.Space.s4) {
                         Text(prefs.filesAssignment == .automatic
                             ? TXL.t("wizard.model.automatic", "Modelo automático, el recomendado") : TXL.f("wizard.model.chosen", "Modelo %@", model?.displayName ?? ""))
                             .font(TX.Typography.uiMedium)
@@ -125,7 +125,7 @@ struct WizardView: View {
                             .foregroundStyle(TX.Colors.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
-                    Spacer(minLength: TX.Space.s12)
+                    Spacer(minLength: TX.Space.s16)
                     ModelPickerView(task: .files, showsManage: false, title: TXL.t("wizard.model.other", "Elegir otro"), assignment: $prefs.filesAssignment)
                 }
             }
@@ -142,22 +142,31 @@ struct WizardView: View {
 
     private var ready: some View {
         VStack(alignment: .leading, spacing: TX.Space.s24) {
-            Text(TXL.t("wizard.ready.title", "Todo listo"))
+            Text(TXL.t("wizard.start.title", "¿Por dónde empiezas?"))
                 .txStyle(TX.Typography.display)
                 .foregroundStyle(TX.Colors.textPrimary)
             download
-            VStack(alignment: .leading, spacing: TX.Space.s12) {
-                line("tray.and.arrow.down", TXL.t("wizard.ready.drag", "Arrastra audio o vídeo a la ventana"))
-                line("keyboard", TXL.t("wizard.ready.dictation", "Activa el dictado en Ajustes y pulsa ⌃⌥Espacio en cualquier app para dictar"))
-                line("menubar.rectangle", TXL.t("wizard.ready.menubar", "Transcriptor X sigue disponible en la barra de menús"))
+            VStack(spacing: 0) {
+                start("waveform", TXL.t("wizard.start.file", "Transcribir un archivo"), TXL.t("wizard.start.file.text", "Audio o vídeo de tu Mac. También puedes arrastrarlo a la ventana.")) {
+                    ImportActions.chooseFiles()
+                }
+                TXSeparator()
+                start("person.2", TXL.t("wizard.start.meeting", "Grabar una reunión"), TXL.t("wizard.start.meeting.text", "Tu voz y la de los demás, en Zoom, Meet, Teams o cualquier otra app.")) {
+                    SystemAudioRecorder.shared.selectedSource = .meeting
+                    WorkspaceState.shared.sheet = .recordOptions
+                }
+                TXSeparator()
+                start("keyboard", TXL.t("wizard.start.dictation", "Dictar en cualquier app"), TXL.t("wizard.start.dictation.text", "Con un atajo de teclado. El texto aparece donde está el cursor.")) {
+                    SettingsNavigator.open(.dictation)
+                }
             }
             VStack(alignment: .leading, spacing: TX.Space.s8) {
-                Button(TXL.t("wizard.sample", "Probar con un audio de ejemplo")) { trySample() }
+                Button(TXL.t("wizard.sample", "Ver un ejemplo")) { trySample() }
                     .buttonStyle(TXSecondaryButtonStyle())
                     .disabled(isPreparingSample)
                 Text(sampleFailed
-                    ? TXL.t("wizard.sample.failed", "No se pudo crear el audio de ejemplo. Prueba con un archivo tuyo.")
-                    : TXL.t("wizard.sample.note", "Una conversación de 20 s entre dos voces del sistema."))
+                    ? TXL.t("wizard.sample.failed", "No se pudo crear el ejemplo. Prueba con un archivo tuyo.")
+                    : TXL.t("wizard.sample.note", "Una reunión corta ya transcrita, con su resumen."))
                     .font(TX.Typography.secondary)
                     .foregroundStyle(sampleFailed ? TX.Colors.error : TX.Colors.textSecondary)
             }
@@ -181,7 +190,7 @@ struct WizardView: View {
                         .foregroundStyle(TX.Colors.textSecondary)
                 }
             case .failed(let message):
-                HStack(spacing: TX.Space.s12) {
+                HStack(spacing: TX.Space.s8) {
                     Text(TXL.f("model.downloadFailed.title", "No se pudo descargar %@", model.displayName) + " · " + message)
                         .font(TX.Typography.secondary).foregroundStyle(TX.Colors.error)
                         .fixedSize(horizontal: false, vertical: true)
@@ -194,17 +203,30 @@ struct WizardView: View {
         }
     }
 
-    private func line(_ icon: String, _ text: String) -> some View {
-        HStack(spacing: TX.Space.s12) {
-            Image(systemName: icon).font(TX.Typography.icon).foregroundStyle(TX.Colors.textSecondary).frame(width: 24).accessibilityHidden(true)
-            Text(text).font(TX.Typography.ui).foregroundStyle(TX.Colors.textPrimary)
+    private func start(_ icon: String, _ title: String, _ text: String, action: @escaping () -> Void) -> some View {
+        Button {
+            state.complete()
+            action()
+        } label: {
+            HStack(spacing: TX.Space.s8) {
+                Image(systemName: icon).font(TX.Typography.icon).foregroundStyle(TX.Colors.textSecondary).frame(width: 24).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: TX.Space.s4) {
+                    Text(title).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
+                    Text(text).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
+                }
+                Spacer(minLength: TX.Space.s8)
+                Image(systemName: "chevron.right").font(TX.Typography.meta).foregroundStyle(TX.Colors.textTertiary).accessibilityHidden(true)
+            }
+            .padding(.vertical, TX.Space.s16)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: Buttons
 
     private var buttons: some View {
-        HStack(spacing: TX.Space.s12) {
+        HStack(spacing: TX.Space.s8) {
             Spacer()
             switch state.step {
             case .language:
@@ -232,7 +254,7 @@ struct WizardView: View {
                 }
             case .ready:
                 backButton
-                Button(TXL.t("wizard.finish", "Empezar a transcribir")) { state.complete() }
+                Button(TXL.t("wizard.finish", "Ir a la app")) { state.complete() }
                     .buttonStyle(TXPrimaryButtonStyle(size: .large))
                     .keyboardShortcut(.defaultAction)
             }
@@ -251,16 +273,8 @@ struct WizardView: View {
         Task {
             defer { isPreparingSample = false }
             do {
-                let language = TXL.locale.language.languageCode?.identifier == "es" ? "es" : "en"
-                let url = try await SampleAudio.make(language: language)
-                var settings = QuickSettingsModel.defaultSettings()
-                settings.language = language
-                settings.enableDiarization = true
-                settings.keepAudioFileInHistory = true
-                let job = JobManager.shared.enqueue(fileURL: url, fileName: TXL.t("wizard.sample.name", "Conversación de ejemplo"),
-                                                    settings: settings, userInitiated: true)
+                try await SampleAudio.open()
                 state.complete()
-                WorkspaceState.shared.open(job: job)
             } catch {
                 AppLogger.shared.logError(error, context: "Sample audio failed", category: .app)
                 sampleFailed = true
@@ -283,21 +297,21 @@ struct ToolsList: View {
                 if tool != ToolsCheck.Tool.allCases.last { TXSeparator() }
             }
             if installer.isInstalling {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: TX.Space.s8) {
                     Text(TXL.t("tools.installing", "Instalando FFmpeg…")).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                     TXProgressLine(kind: .indeterminate)
                 }
-                .padding(.top, 12)
+                .padding(.top, TX.Space.s16)
             } else if let failure = installer.failure {
-                Text(failure).font(TX.Typography.secondary).foregroundStyle(TX.Colors.error).padding(.top, 12)
+                Text(failure).font(TX.Typography.secondary).foregroundStyle(TX.Colors.error).padding(.top, TX.Space.s16)
             }
         }
     }
 
     private func row(_ tool: ToolsCheck.Tool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: TX.Space.s8) {
             statusIcon(tool).frame(width: 18)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: TX.Space.s4) {
                 Text(tool.name).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
                 Text(tool.purpose).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
             }
@@ -352,12 +366,12 @@ struct DiagnosticsSheet: View {
     @ObservedObject private var jobs = JobManager.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.t("diagnostics.title", "Diagnóstico"))
                 .txStyle(TX.Typography.sectionTitle)
             ToolsList(showsInstall: true)
             TXSeparator()
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: TX.Space.s8) {
                 info(TXL.t("diagnostics.cli", "Herramienta tx"), CLIInstall.isInstalled ? TXFormat.displayPath(CLIInstall.path) : TXL.t("cli.notInstalled", "No instalada"))
                 info(TXL.t("diagnostics.model", "Modelo en memoria"), jobs.modelInUse.map { ModelCatalog.formattedName(for: $0, showTechnical: true) } ?? TXL.t("diagnostics.noModel", "Ninguno"))
                 info("macOS", AppLogger.macOSVersion)
@@ -374,7 +388,7 @@ struct DiagnosticsSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(TX.Space.s24)
         .frame(width: 560)
         .onAppear { tools.check() }
     }
@@ -394,7 +408,7 @@ struct AccessibilityPermissionSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.t("ax.title", "Permiso para pegar"))
                 .txStyle(TX.Typography.sectionTitle)
             Text(TXL.t("ax.text", "Para pegar lo que dictas en otras apps, macOS necesita que actives Transcriptor X en Accesibilidad."))
@@ -417,7 +431,7 @@ struct AccessibilityPermissionSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(TX.Space.s24)
         .frame(width: 520)
     }
 }

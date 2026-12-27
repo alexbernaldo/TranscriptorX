@@ -78,9 +78,9 @@ final class NemotronEndToEndTests: XCTestCase {
         while file.framePosition < file.length {
             let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8000)!
             try file.read(into: buf, frameCount: 8000)
-            last = try await engine.feed(buf)
+            last = try await engine.feed(buf).text
         }
-        let final = await engine.endLiveSession()
+        let final = await engine.endLiveSession().first?.text ?? ""
         try? "partial=\(last)\nfinal=\(final)".write(toFile: env["TX_NET_OUT"] ?? "/dev/null", atomically: true, encoding: .utf8)
         XCTAssertFalse(final.isEmpty)
     }

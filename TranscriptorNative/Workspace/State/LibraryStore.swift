@@ -12,6 +12,8 @@ struct HistoryItem: Identifiable, Equatable {
     /// Only when it says something: a link, a video or a recording.
     let symbol: String?
     var language: String
+    /// Who speaks, without «Yo» nor «Los demás», which say nothing in the list.
+    var speakerNames: [String] = []
 
     init(_ t: Transcription) {
         id = t.id
@@ -19,14 +21,21 @@ struct HistoryItem: Identifiable, Equatable {
         createdAt = t.createdAt
         duration = t.duration
         let segments = t.segments ?? []
-        speakerCount = Set(segments.filter { !$0.isDeleted }.compactMap(\.speaker)).count
+        let speakers = Set(segments.filter { !$0.isDeleted }.compactMap(\.speaker))
+        speakerCount = speakers.count
         hasFavorites = t.isFavorite || segments.contains { $0.isFavorite && !$0.isDeleted }
         symbol = Self.symbol(of: t.sourceURL, title: t.title)
         language = t.language
+        let names = t.speakerNames ?? [:]
+        speakerNames = speakers.sorted().compactMap { names["\($0)"]?.nonEmpty }
+            .filter { !Self.nobody.contains($0) }
+            .map { $0.replacingOccurrences(of: "\n", with: " ") }
     }
 
+    private static let nobody = TXL.inEveryLanguage("speakers.me", "Yo").union(TXL.inEveryLanguage("speakers.others", "Los demás"))
+
     init(id: UUID, title: String, createdAt: Date, duration: TimeInterval, speakerCount: Int, hasFavorites: Bool,
-         sourceURL: URL?, language: String) {
+         sourceURL: URL?, language: String, speakerNames: [String] = []) {
         self.id = id
         self.title = title
         self.createdAt = createdAt
@@ -35,6 +44,7 @@ struct HistoryItem: Identifiable, Equatable {
         self.hasFavorites = hasFavorites
         symbol = Self.symbol(of: sourceURL, title: title)
         self.language = language
+        self.speakerNames = speakerNames
     }
 
     private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
@@ -47,13 +57,23 @@ struct HistoryItem: Identifiable, Equatable {
         return source.map { videoExtensions.contains($0.pathExtension.lowercased()) } == true ? "film" : nil
     }
 
-    /// «10:42 · 42 min · 3 hablantes»: the group already says the day.
+    var isTranscribed: Bool { language != Transcription.noLanguage }
+
+    /// «Marta, Luis +1» or «3 hablantes».
+    private var people: String? {
+        guard speakerCount > 0 else { return nil }
+        guard !speakerNames.isEmpty else { return TXL.n("history.speakers", "%d hablante", "%d hablantes", speakerCount) }
+        let shown = speakerNames.prefix(2)
+        let others = speakerCount - shown.count
+        return shown.joined(separator: ", ") + (others > 0 ? " +\(others)" : "")
+    }
+
+    /// «10:42 · 42 min · Marta, Luis +1»: the group already says the day.
     var metadataLine: String {
         var parts = [TXFormat.shortMoment(createdAt)]
         if duration > 0 { parts.append(TXFormat.shortDuration(duration)) }
-        if speakerCount > 0 {
-            parts.append(TXL.n("history.speakers", "%d hablante", "%d hablantes", speakerCount))
-        }
+        if let people { parts.append(people) }
+        if !isTranscribed { parts.append(TXL.t("history.notTranscribed", "Sin transcribir")) }
         return parts.joined(separator: " · ")
     }
 
@@ -62,6 +82,8 @@ struct HistoryItem: Identifiable, Equatable {
         var parts = [title, TXFormat.spokenDate(createdAt)]
         if duration > 0 { parts.append(TXFormat.spokenDuration(duration)) }
         if speakerCount > 0 { parts.append(TXL.n("history.speakers", "%d hablante", "%d hablantes", speakerCount)) }
+        parts += speakerNames
+        if !isTranscribed { parts.append(TXL.t("history.notTranscribed", "Sin transcribir")) }
         return parts.joined(separator: ", ")
     }
 }
@@ -79,6 +101,8 @@ struct SearchHit: Identifiable, Equatable {
     let snippet: String
     let matchRanges: [Range<String.Index>]
     let matchCount: Int
+    /// The person who was looked for, when he speaks in it.
+    var speaker: String?
 }
 
 struct SearchResults: Equatable {
@@ -275,18 +299,40 @@ final class LibraryStore: ObservableObject {
         Task.detached { ids.forEach { storage.restoreTranscription(id: $0) } }
     }
 
+    // MARK: People
+
+    /// Everyone with a name in the history, first the ones who appear the most.
+    var peopleNames: [String] {
+        var times: [String: Int] = [:]
+        for name in items.flatMap(\.speakerNames) { times[name, default: 0] += 1 }
+        return times.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
+    }
+
+    /// The documents in which someone called like this speaks.
+    nonisolated static func items(_ items: [HistoryItem], with person: String) -> [(item: HistoryItem, name: String)] {
+        items.compactMap { item in
+            item.speakerNames.first { name in
+                name.range(of: person, options: [.caseInsensitive, .diacriticInsensitive]).map { range in
+                    range.lowerBound == name.startIndex || !name[name.index(before: range.lowerBound)].isLetter
+                } ?? false
+            }.map { (item, $0) }
+        }
+    }
+
     // MARK: Search (FTS5 with the same look for the fallback, spec 6.13)
 
     private func scheduleSearch(immediate: Bool = false) {
         searchTask?.cancel()
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else {
+        // One letter is in every document; one ideogram is a word.
+        guard q.count > 1 || q.first?.isASCII == false else {
             searchResults = nil
             isSearching = false
             return
         }
         isSearching = true
         let storage = self.storage
+        let speaking = Self.items(items, with: q)
         searchTask = Task { [weak self] in
             if !immediate { try? await Task.sleep(nanoseconds: 120_000_000) }
             guard !Task.isCancelled else { return }
@@ -299,13 +345,23 @@ final class LibraryStore: ObservableObject {
                     let (snippet, ranges, count) = LibraryStore.excerpt(text: found.text, title: found.item.title, query: q)
                     hits.append(SearchHit(id: found.item.id, item: found.item, snippet: snippet, matchRanges: ranges, matchCount: count))
                 }
-                return hits.sorted { $0.matchCount > $1.matchCount }
+                // Whoever looks for a person wants first the ones in which that person speaks.
+                let people = speaking.map { LibraryStore.hit($0.item, speaking: $0.name, query: q, count: hits.first { [id = $0.item.id] in $0.id == id }?.matchCount ?? 1) }
+                let ids = Set(people.map(\.id))
+                return people + hits.filter { !ids.contains($0.id) }.sorted { $0.matchCount > $1.matchCount }
             }
             let hits = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
             guard !Task.isCancelled, let self else { return }
             self.searchResults = SearchResults(query: q, hits: hits)
             self.isSearching = false
         }
+    }
+
+    /// «Habla Marta · 10:42 · 42 min»
+    private nonisolated static func hit(_ item: HistoryItem, speaking name: String, query: String, count: Int) -> SearchHit {
+        let snippet = TXL.f("search.speaks", "Habla %@", name) + " · " + item.metadataLine
+        let range = snippet.range(of: query, options: [.caseInsensitive, .diacriticInsensitive])
+        return SearchHit(id: item.id, item: item, snippet: snippet, matchRanges: range.map { [$0] } ?? [], matchCount: count, speaker: name)
     }
 
     /// Excerpt around the first match (≈ two lines) and the number of matches in title + text.

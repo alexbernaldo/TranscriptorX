@@ -32,15 +32,21 @@ final class NonActivatingPanel: NSPanel {
 // MARK: - Floating recording panel (spec 6.8)
 
 @MainActor
-final class FloatingRecordingPanelController: NSObject, NSWindowDelegate {
+final class FloatingRecordingPanelController {
     static let shared = FloatingRecordingPanelController()
     private var panel: NonActivatingPanel?
     private var observers = Set<AnyCancellable>()
-    static let compact = NSSize(width: 300, height: 52)
-    static let expanded = NSSize(width: 300, height: 120)
+    static let compact = NSSize(width: 416, height: 52)
+    static let expanded = NSSize(width: 416, height: 120)
+    static let isOnKey = "recording.panel"
+    private static let margin: CGFloat = 12
+    private var dragStart: (pointer: NSPoint, origin: NSPoint)?
+    /// Only for this recording.
+    private(set) var isHiddenByUser = false
 
-    private override init() {
-        super.init()
+    static var isOn: Bool { UserDefaults.standard.object(forKey: isOnKey) as? Bool ?? true }
+
+    private init() {
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification))
             .merge(with: NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification))
@@ -61,23 +67,58 @@ final class FloatingRecordingPanelController: NSObject, NSWindowDelegate {
         let controller = RecordingController.shared
         let relevant: Bool
         switch controller.phase {
-        case .recording, .processing, .failed: relevant = true
-        default: relevant = false
+        case .starting, .recording, .paused, .processing: relevant = Self.isOn && !isHiddenByUser
+        case .failed: relevant = true
+        case .idle: relevant = false
         }
         let windowShowsLive = WindowCoordinator.isMainWindowFrontmost && WorkspaceState.shared.route == .live
         if relevant && !windowShowsLive { show() } else { hide() }
     }
 
+    func recordingStarts() {
+        isHiddenByUser = false
+        update()
+    }
+
+    /// It comes back from the menu bar, or with the next recording.
+    func setHidden(_ isHidden: Bool) {
+        isHiddenByUser = isHidden
+        if !isHidden { UserDefaults.standard.set(true, forKey: Self.isOnKey) }
+        update()
+        RecordingController.shared.objectWillChange.send()
+    }
+
+    // MARK: Moving it
+
+    /// The window of SwiftUI keeps the clicks, so macOS does not move it by its background.
+    func drag(to pointer: NSPoint = NSEvent.mouseLocation) {
+        guard let panel else { return }
+        let start = dragStart ?? (pointer, panel.frame.origin)
+        dragStart = start
+        panel.setFrameOrigin(NSPoint(x: start.origin.x + pointer.x - start.pointer.x, y: start.origin.y + pointer.y - start.pointer.y))
+    }
+
+    func endDrag() {
+        dragStart = nil
+        guard let panel, let visible = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        panel.setFrameOrigin(Self.inside(visible, panel.frame))
+        savePosition(panel)
+    }
+
+    /// The whole panel stays on the screen.
+    static func inside(_ visible: NSRect, _ frame: NSRect) -> NSPoint {
+        NSPoint(x: min(max(frame.minX, visible.minX), max(visible.minX, visible.maxX - frame.width)),
+                y: min(max(frame.minY, visible.minY), max(visible.minY, visible.maxY - frame.height)))
+    }
+
     private func show() {
         if panel == nil {
             let panel = NonActivatingPanel(size: Self.compact, title: TXL.t("recordingPanel.title", "Panel de grabación"))
-            panel.isMovableByWindowBackground = true
             let host = NSHostingView(rootView: FloatingRecordingPanelView()
                 .environmentObject(RecordingController.shared))
             host.frame = NSRect(origin: .zero, size: Self.compact)
             host.autoresizingMask = [.width, .height]
             panel.contentView = host
-            panel.delegate = self
             self.panel = panel
             restorePosition(panel)
         }
@@ -97,7 +138,7 @@ final class FloatingRecordingPanelController: NSObject, NSWindowDelegate {
 
     /// Hover grows the panel to 96 pt (keeps the top edge).
     func setExpanded(_ expanded: Bool) {
-        guard let panel else { return }
+        guard let panel, dragStart == nil else { return }
         let size = expanded ? Self.expanded : Self.compact
         var frame = panel.frame
         frame.origin.y += frame.height - size.height
@@ -105,28 +146,23 @@ final class FloatingRecordingPanelController: NSObject, NSWindowDelegate {
         panel.setFrame(frame, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
-    // Remembers its position per screen.
+    // Remembers its position per screen: the top left corner, which is the same when it grows.
     private func key(for screen: NSScreen?) -> String {
         let id = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue ?? "main"
-        return "recordingPanel.origin.\(id)"
+        return "recordingPanel.corner.\(id)"
+    }
+
+    private func savePosition(_ panel: NSPanel) {
+        UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: panel.frame.minX, y: panel.frame.maxY)), forKey: key(for: panel.screen))
     }
 
     private func restorePosition(_ panel: NSPanel) {
         let screen = NSScreen.main ?? NSScreen.screens.first
-        if let raw = UserDefaults.standard.string(forKey: key(for: screen)) {
-            panel.setFrameOrigin(NSPointFromString(raw))
-        } else if let visible = screen?.visibleFrame {
-            // Top right, 12 pt below the menu bar.
-            panel.setFrameOrigin(NSPoint(x: visible.maxX - Self.compact.width - 12,
-                                         y: visible.maxY - Self.compact.height - 12))
-        }
-    }
-
-    nonisolated func windowDidMove(_ notification: Notification) {
-        Task { @MainActor in
-            guard let panel = self.panel else { return }
-            UserDefaults.standard.set(NSStringFromPoint(panel.frame.origin), forKey: self.key(for: panel.screen))
-        }
+        guard let visible = screen?.visibleFrame else { return }
+        // At first, at the top right below the menu bar.
+        let corner = UserDefaults.standard.string(forKey: key(for: screen)).map(NSPointFromString)
+            ?? NSPoint(x: visible.maxX - Self.compact.width - Self.margin, y: visible.maxY - Self.margin)
+        panel.setFrameOrigin(Self.inside(visible, NSRect(origin: NSPoint(x: corner.x, y: corner.y - Self.compact.height), size: Self.compact)))
     }
 }
 
@@ -134,11 +170,12 @@ struct FloatingRecordingPanelView: View {
     @EnvironmentObject var controller: RecordingController
     @ObservedObject private var jobs = JobManager.shared
     @ObservedObject private var live = LiveTranscription.shared
+    @ObservedObject private var recorder = SystemAudioRecorder.shared
     @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(spacing: TX.Space.s8) {
                 indicator
                 content
                 Spacer(minLength: 4)
@@ -146,8 +183,10 @@ struct FloatingRecordingPanelView: View {
             }
             .frame(height: 36)
             if hovering, case .recording = controller.phase {
-                VStack(alignment: .leading, spacing: 4) {
-                    if live.text.isEmpty {
+                VStack(alignment: .leading, spacing: TX.Space.s4) {
+                    if recorder.isMicrophoneSilent {
+                        SilentMicrophone()
+                    } else if live.text.isEmpty {
                         Text(TXL.t("recordingPanel.noLiveText", "El texto aparecerá cuando termine la grabación."))
                             .font(TX.Typography.ui)
                             .foregroundStyle(TX.Colors.textSecondary)
@@ -158,20 +197,21 @@ struct FloatingRecordingPanelView: View {
                             .foregroundStyle(TX.Colors.textPrimary)
                             .lineLimit(2)
                     }
-                    if let id = live.modelId, live.state == .running || live.state == .loading {
-                        ModelInUseChip(modelId: id)
-                    }
                 }
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, TX.Space.s16)
+        .padding(.vertical, TX.Space.s8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .txFloatingSurface(in: shape)
         .overlay { if isError { shape.strokeBorder(TX.Colors.error, lineWidth: 2) } }
         .clipShape(shape)
         .environment(\.colorScheme, .dark)
+        .contentShape(shape)
+        .gesture(DragGesture(minimumDistance: 2)
+            .onChanged { _ in FloatingRecordingPanelController.shared.drag() }
+            .onEnded { _ in FloatingRecordingPanelController.shared.endDrag() })
         .onHover { h in
             hovering = h
             FloatingRecordingPanelController.shared.setExpanded(h && controller.phase == .recording)
@@ -188,6 +228,8 @@ struct FloatingRecordingPanelView: View {
         switch controller.phase {
         case .recording:
             Circle().fill(TX.Colors.record).frame(width: 8, height: 8).accessibilityHidden(true)
+        case .paused:
+            Image(systemName: "pause.fill").foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
         case .processing, .starting:
             ProgressView().controlSize(.small).accessibilityHidden(true)
         case .failed:
@@ -199,16 +241,26 @@ struct FloatingRecordingPanelView: View {
 
     @ViewBuilder private var content: some View {
         switch controller.phase {
-        case .recording:
+        case .recording, .paused:
             RecordingTime { time in
                 Text(TXFormat.clock(time))
-                    .accessibilityLabel(TXL.f("recordingPanel.a11y.elapsed", "Grabando, %@", TXFormat.spokenDuration(time)))
+                    .accessibilityLabel(controller.phase == .paused
+                                        ? TXL.f("live.paused", "En pausa · %@", TXFormat.spokenDuration(time))
+                                        : TXL.f("recordingPanel.a11y.elapsed", "Grabando, %@", TXFormat.spokenDuration(time)))
             }
             .font(TX.Typography.clock)
             .foregroundStyle(TX.Colors.textPrimary)
-            RecordingLevel(height: 16)
+            if controller.phase == .paused {
+                EmptyView()
+            } else if recorder.isMicrophoneSilent {
+                Image(systemName: "mic.slash.fill").foregroundStyle(TX.Colors.warning)
+                    .help(SilentMicrophone.help(of: recorder.selectedMicrophone))
+                    .accessibilityLabel(SilentMicrophone.title(of: recorder.selectedMicrophone))
+            } else {
+                RecordingLevel(height: 16)
+            }
         case .processing, .starting:
-            Text(TXL.t("recordingPanel.processing", "Procesando…"))
+            Text(controller.phase == .starting ? TXL.t("live.starting", "Preparando la captura…") : TXL.t("recordingPanel.processing", "Procesando…"))
                 .font(TX.Typography.uiMedium)
                 .foregroundStyle(TX.Colors.textPrimary)
         case .failed:
@@ -223,14 +275,16 @@ struct FloatingRecordingPanelView: View {
 
     @ViewBuilder private var actions: some View {
         switch controller.phase {
-        case .recording:
-            Button { controller.stop() } label: {
-                Image(systemName: "stop.fill").foregroundStyle(TX.Colors.record)
-            }
-            .buttonStyle(TXIconButtonStyle())
+        case .recording, .paused:
+            MarkButton(controller: controller, isShort: true).buttonStyle(TXIconButtonStyle())
+            PauseButton(controller: controller, isShort: true).buttonStyle(TXIconButtonStyle())
+            StopButton(controller: controller)
             .help(TXL.t("recording.stop.help", "Detener ⌘."))
-            .accessibilityLabel(TXL.t("recording.stop", "Detener"))
             showWindowButton
+            Button { FloatingRecordingPanelController.shared.setHidden(true) } label: { Image(systemName: "eye.slash") }
+                .buttonStyle(TXIconButtonStyle())
+                .help(TXL.t("recordingPanel.hide.help", "Ocultar el panel. Sigue grabando, y lo recuperas en la barra de menús"))
+                .accessibilityLabel(TXL.t("recordingPanel.hide", "Ocultar el panel"))
         case .failed:
             Button(TXL.t("recordingPanel.show", "Mostrar")) {
                 controller.dismissError()
@@ -379,8 +433,8 @@ struct CaptionText: View {
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .truncationMode(.head)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.horizontal, TX.Space.s24)
+            .padding(.vertical, TX.Space.s8)
             .background(
                 RoundedRectangle(cornerRadius: TX.Radius.caption, style: .continuous)
                     .fill(Color(nsColor: TX.Palette.hud).opacity(reduceTransparency ? 1 : 0.82))

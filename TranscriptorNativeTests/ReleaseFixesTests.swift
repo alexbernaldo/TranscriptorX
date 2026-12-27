@@ -233,19 +233,37 @@ final class ReleaseFixesTests: XCTestCase {
 
     // MARK: Language
 
-    func testEnglishUntilTheUserChooses() throws {
-        let suite = "tx.tests.language"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.removePersistentDomain(forName: suite)
+    /// Only in memory: macOS loses now and then what is written in a store that has just been made.
+    private final class MemoryDefaults: UserDefaults {
+        private(set) var values: [String: Any] = [:]
+        override func set(_ value: Any?, forKey key: String) { values[key] = value }
+        override func object(forKey key: String) -> Any? { values[key] }
+        override func string(forKey key: String) -> String? { values[key] as? String }
+    }
+
+    func testEnglishUntilTheUserChooses() {
+        let defaults = MemoryDefaults()
         let manager = LocalizationManager(defaults: defaults)
         XCTAssertEqual(manager.appLanguage, .en)
-        XCTAssertNil(defaults.persistentDomain(forName: suite)?["app_ui_language"], "nobody has chosen yet")
-        manager.setLanguage(.en)
-        XCTAssertEqual(defaults.string(forKey: "app_ui_language"), "en")
-        manager.setLanguage(.es)
-        XCTAssertEqual(LocalizationManager(defaults: defaults).appLanguage, .es)
-        XCTAssertEqual(defaults.persistentDomain(forName: suite)?["AppleLanguages"] as? [String], ["es"])
+        XCTAssertNil(defaults.string(forKey: "app_ui_language"), "nobody has chosen yet")
+        for language in [AppLanguage.en, .es] {
+            manager.setLanguage(language)
+            XCTAssertEqual(defaults.string(forKey: "app_ui_language"), language.rawValue)
+            XCTAssertEqual(LocalizationManager(defaults: defaults).appLanguage, language)
+            XCTAssertEqual(defaults.values["AppleLanguages"] as? [String], [language.rawValue])
+        }
+    }
+
+    func testTheFirstUseTellsTheTruth() async {
+        for model in SimpleModels.ids {
+            XCTAssertGreaterThan(ModelStorageService.shared.downloadBytes(of: model), 100_000_000, model)
+        }
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "SUEnableAutomaticChecks") as? Bool, true, "it does not ask the second time")
+        XCTAssertEqual(SimpleModels.id(for: "auto", chosen: .automatic), SimpleModels.ids[0], "tx before the assistant ends")
+        XCTAssertEqual(SimpleModels.id(for: "auto", chosen: .model(CohereEngine.nanoId)), CohereEngine.nanoId)
+        XCTAssertEqual(SimpleModels.id(for: "large-v3", chosen: .automatic), "large-v3")
+        let wait = await CLIServer.wait(for: "large-v2")
+        XCTAssertNotNil(wait.failure, "nobody is downloading it: tx does not wait forever")
     }
 
     func testPermissionsAreInBothLanguages() throws {

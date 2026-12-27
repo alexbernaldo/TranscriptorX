@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 /// Grabar lives in the centre of Inicio, next to the other ways to start.
 struct MainToolbar: ToolbarContent {
     let selectedDocuments: Int
+    var isTitleHidden = false
 
     var body: some ToolbarContent {
+        if isTitleHidden { TitleSpace() }
         if selectedDocuments > 1 {
             ToolbarItem(placement: .primaryAction) { SelectionActions() }
             GroupSpace()
@@ -19,6 +21,13 @@ struct MainToolbar: ToolbarContent {
         }
         GroupSpace()
         ToolbarItem(placement: .primaryAction) { SettingsToolbarButton() }
+    }
+}
+
+/// Takes the place of the title, so the buttons do not move.
+private struct TitleSpace: ToolbarContent {
+    var body: some ToolbarContent {
+        if #available(macOS 26.0, *) { ToolbarSpacer(.flexible, placement: .primaryAction) }
     }
 }
 
@@ -48,7 +57,7 @@ private struct SelectionActions: View {
     var body: some View {
         let ids = workspace.selectedDocumentIds
         if ids.count > 1 {
-            HStack(spacing: 4) {
+            HStack(spacing: TX.Space.s4) {
                 Button(TXL.f("history.exportMany", "Exportar %d…", ids.count)) { HistoryActions.export(ids) }
                     .buttonStyle(TXSecondaryButtonStyle())
                 Button(TXL.f("history.moveManyToTrash", "Mover %d a Eliminados", ids.count)) { HistoryActions.moveToTrash(ids) }

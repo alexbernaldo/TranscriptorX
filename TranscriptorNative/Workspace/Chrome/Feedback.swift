@@ -10,8 +10,8 @@ struct BannerStack: View {
         VStack(spacing: 0) {
             if let banner = workspace.banners.first {
                 BannerView(banner: banner, moreCount: workspace.banners.count - 1)
-                    .padding(.horizontal, TX.Space.s12)
-                    .padding(.top, TX.Space.s12)
+                    .padding(.horizontal, TX.Space.s16)
+                    .padding(.top, TX.Space.s16)
                     .transition(transition(for: banner))
                     .id(banner.id)
             }
@@ -39,8 +39,8 @@ struct BannerView: View {
     @State private var showDetails = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(spacing: TX.Space.s8) {
                 Image(systemName: icon)
                     .font(TX.Typography.icon)
                     .foregroundStyle(tint)
@@ -90,14 +90,10 @@ struct BannerView: View {
                 .frame(maxHeight: 120)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, TX.Space.s16)
         .frame(minHeight: 44)
         .padding(.vertical, showDetails ? 8 : 0)
-        .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(TX.Colors.bgElevated))
-        .overlay(
-            RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)
-                .strokeBorder(isProblem ? tint.opacity(0.4) : TX.Colors.border, lineWidth: 1)
-        )
+        .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(isProblem ? tint.opacity(0.12) : TX.Colors.bgSurface))
         .accessibilityElement(children: .contain)
     }
 
@@ -139,7 +135,8 @@ struct ToastHost: View {
                         // Rises 8 pt with a fade; leaves with a shorter fade only (spec 9.5).
                         insertion: .opacity.combined(with: .offset(y: 8)),
                         removal: .opacity.animation(TX.Motion.bannerClose)))
-                    .padding(.bottom, TX.Space.s16)
+                    // Above the player.
+                    .padding(.bottom, TX.Space.s16 + (workspace.currentDocumentId == nil ? 0 : TX.Size.playerBar))
             }
         }
         .animation(TX.Motion.toast, value: workspace.toast?.id)
@@ -155,7 +152,7 @@ struct ToastView: View {
     @State private var checkDrawn: CGFloat = 0
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: TX.Space.s8) {
             icon
             Text(toast.text)
                 .font(TX.Typography.ui)
@@ -169,7 +166,7 @@ struct ToastView: View {
                 .buttonStyle(TXBorderlessButtonStyle())
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, TX.Space.s16)
         .frame(height: 36)
         .txFloatingSurface(in: Capsule())
         .onAppear {

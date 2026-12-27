@@ -149,7 +149,7 @@ final class CLIServer {
     /// What an agent asks through `tx mcp`. It only reads, and only when the user has turned it on.
     private func dispatchHistory(_ req: CLIRequest, client: Int32) {
         guard HistoryTools.isOn else {
-            return sendError(TXL.t("mcp.off", "El acceso de agentes está apagado. Actívalo en Transcriptor X › Ajustes › Automatización."), to: client)
+            return sendError(TXL.t("mcp.off", "El acceso de agentes está apagado. Actívalo en Transcriptor X › Ajustes › Exportar y conectar."), to: client)
         }
         Task {
             do {
@@ -201,7 +201,8 @@ final class CLIServer {
             guard let self else { close(client); return }
             let ids = JobManager.shared.enqueue(
                 files: urls.map { (url: $0, name: $0.lastPathComponent, duration: nil) },
-                settings: settings
+                settings: settings,
+                userInitiated: true
             )
             self.send(CLIServerEvent(type: .accepted, jobId: ids.first, text: nil, percent: 0,
                                      message: nil, payload: TXL.n("cli.enqueued", "%d archivo en la cola", "%d archivos en la cola", ids.count)), to: client)
@@ -210,10 +211,28 @@ final class CLIServer {
         }
     }
 
+    /// How the download of a model goes, or why the job cannot go on.
+    @MainActor
+    static func wait(for modelId: String) -> (text: String, percent: Int, failure: String?) {
+        let name = ModelCatalog.descriptor(id: modelId)?.displayName ?? modelId
+        switch ModelDownloadCenter.shared.state(for: modelId) {
+        case .downloading(let received, let total) where total > 0:
+            return (TXL.f("model.downloading.bytes", "Descargando %@ · %@ de %@", name, TXFormat.bytes(received), TXFormat.bytes(total)),
+                    Int(100 * received / total), nil)
+        case .downloading, .pending:
+            return (TXL.f("model.downloading", "Descargando %@…", name), 0, nil)
+        case .failed(let reason):
+            return ("", 0, TXL.f("model.downloadFailed.title", "No se pudo descargar %@", name) + " · " + reason)
+        case nil:
+            return ("", 0, TXL.f("model.notDownloaded", "%@ no está descargado", name))
+        }
+    }
+
     /// Stream events until the last job leaves the queue (poll 300 ms — v1).
     private func stream(lastId: UUID, client: Int32) {
         DispatchQueue.global().async { [weak self] in
             var finished = false
+            var saidPercent = -1
             while !finished {
                 Thread.sleep(forTimeInterval: 0.3)
                 let snapshot = DispatchQueue.main.sync { JobManager.shared.jobs }
@@ -232,6 +251,18 @@ final class CLIServer {
                                                   percent: nil, message: job.errorMessage, payload: nil), to: client)
                     }
                     finished = true
+                } else if job.status == .waitingModel {
+                    let modelId = job.settings.selectedModelId
+                    let wait = DispatchQueue.main.sync { Self.wait(for: modelId) }
+                    if let failure = wait.failure {
+                        self?.send(CLIServerEvent(type: .failed, jobId: lastId, text: nil,
+                                                  percent: nil, message: failure, payload: nil), to: client)
+                        finished = true
+                    } else if wait.percent / 10 != saidPercent / 10 || saidPercent < 0 {
+                        saidPercent = wait.percent
+                        self?.send(CLIServerEvent(type: .partial, jobId: lastId, text: wait.text + "\n",
+                                                  percent: nil, message: nil, payload: nil), to: client)
+                    }
                 } else {
                     let streaming = job.streamingText
                     if !streaming.isEmpty {

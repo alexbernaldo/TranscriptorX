@@ -45,42 +45,75 @@ struct SpeakersTab: View {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        if editor.speakers.isEmpty {
+        if editor.isNaming, !editor.speakers.isEmpty {
+            WhoIsWho(editor: editor)
+        } else if editor.speakers.isEmpty {
             ScrollView {
                 TXEmptyState(systemImage: "person.2",
                              title: TXL.t("speakers.empty.title", "Esta transcripción no tiene hablantes identificados"),
-                             message: TXL.t("speakers.empty.text", "Activa «Quién habla» en Inicio antes de transcribir."))
+                             message: editor.canSeparateVoices ? nil : TXL.t("speakers.empty.text", "Activa «Quién habla» en Inicio antes de transcribir.")) {
+                    SeparateVoicesMenu(editor: editor, title: TXL.t("speakers.separate", "Separar las voces"))
+                }
                     .padding(TX.Space.s16)
                     .padding(.top, TX.Space.s24)
             }
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: TX.Space.s4) {
+                    if editor.hasUnnamedSpeakers {
+                        Button(TXL.t("who.open", "Poner nombres…")) { editor.isNaming = true }
+                            .buttonStyle(TXPrimaryButtonStyle())
+                            .padding(.horizontal, TX.Space.s8)
+                            .padding(.bottom, TX.Space.s8)
+                    }
                     ForEach(editor.speakers, id: \.self) { speaker in
                         row(speaker)
                         if let name = editor.suggestedNames[speaker] { question(speaker, name) }
+                        if let spoken = editor.spokenNames[speaker] { reason(spoken) }
                     }
                     if let selected = editor.selectedSpeaker {
-                        HStack(spacing: 8) {
+                        HStack(spacing: TX.Space.s8) {
                             Button(TXL.t("speakers.previous", "Anterior")) { editor.jumpToSpeaker(selected, forward: false) }
                                 .buttonStyle(TXSecondaryButtonStyle(size: .small))
                             Button(TXL.t("speakers.next", "Siguiente")) { editor.jumpToSpeaker(selected, forward: true) }
                                 .buttonStyle(TXSecondaryButtonStyle(size: .small))
                         }
-                        .padding(.top, 8)
-                        .padding(.horizontal, 8)
+                        .padding(.top, TX.Space.s8)
+                        .padding(.horizontal, TX.Space.s8)
                     }
-                    Button(TXL.t("speakers.restore", "Restaurar etiquetas originales")) {
-                        SpeakerActions.confirmRestore(editor: editor)
+                    VStack(alignment: .leading, spacing: TX.Space.s8) {
+                        SeparateVoicesMenu(editor: editor, title: TXL.t("speakers.wrongCount", "Faltan o sobran personas"))
+                        if !(editor.document.speakerNames?.isEmpty ?? true) {
+                            Button(TXL.t("speakers.restore", "Quitar todos los nombres")) { editor.restoreSpeakerLabels() }
+                                .buttonStyle(TXBorderlessButtonStyle())
+                                .padding(.leading, -TX.Space.s8)
+                        }
+                        if recognisesVoices { voiceActions }
                     }
-                    .buttonStyle(TXBorderlessButtonStyle())
-                    .padding(.top, 12)
-                    .disabled(editor.document.speakerNames?.isEmpty ?? true)
-                    if recognisesVoices { voiceActions }
+                    .padding(.top, TX.Space.s16)
+                    .padding(.horizontal, TX.Space.s8)
                 }
-                .padding(TX.Space.s8)
+                .padding(.horizontal, TX.Space.s8)
+                .padding(.vertical, TX.Space.s16)
             }
         }
+    }
+
+    /// The sentence that gives the name, to check it.
+    private func reason(_ spoken: SpokenName) -> some View {
+        Button { editor.show(time: spoken.time) } label: {
+            Text(TXL.f("names.spoken.reason", "%@ · «%@»", TXFormat.timestamp(spoken.time, documentDuration: editor.documentDuration), spoken.quote))
+                .font(TX.Typography.secondary)
+                .foregroundStyle(TX.Colors.textSecondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(TXL.t("notes.goTo", "Ir a este momento"))
+        .padding(.horizontal, TX.Space.s8)
+        .padding(.bottom, TX.Space.s8)
     }
 
     /// «¿Es Marta?», when the voice sounds like one that the user knows.
@@ -107,14 +140,16 @@ struct SpeakersTab: View {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text(TXL.t("voices.listening", "Escuchando las voces…")).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
             }
-            .padding(.horizontal, 6)
             .frame(minHeight: TX.Size.minHit)
         } else if editor.canLookForKnownVoices {
-            Button(TXL.t("voices.look", "Buscar voces que conoces")) { editor.lookForKnownVoices() }.buttonStyle(TXBorderlessButtonStyle())
+            Button(TXL.t("voices.look", "Buscar voces que conoces")) { editor.lookForKnownVoices() }
+                .buttonStyle(TXBorderlessButtonStyle())
+                .padding(.leading, -TX.Space.s8)
         }
         if editor.canLearnVoices, !editor.isListeningToVoices {
             Button(TXL.t("voices.learn", "Guardar las voces con nombre")) { editor.learnVoices() }
                 .buttonStyle(TXBorderlessButtonStyle())
+                .padding(.leading, -TX.Space.s8)
                 .help(TXL.t("voices.learn.help", "Para reconocer a estas personas en otra grabación. Se quedan en este Mac."))
         }
     }
@@ -138,10 +173,31 @@ struct SpeakersTab: View {
         .accessibilityHidden(true)
     }
 
+    private func rename(_ speaker: Int) {
+        draft = editor.speakerName(speaker)
+        renaming = speaker
+    }
+
+    @ViewBuilder private func actions(_ speaker: Int) -> some View {
+        Button(TXL.f("speaker.rename", "Renombrar %@…", editor.speakerName(speaker))) { rename(speaker) }
+        Menu(TXL.t("speaker.mergeWith", "Fusionar con…")) {
+            ForEach(editor.speakers.filter { $0 != speaker }, id: \.self) { other in
+                Button(editor.speakerName(other)) { SpeakerActions.confirmMerge(editor: editor, from: speaker, into: other) }
+            }
+        }
+        .disabled(editor.speakers.count < 2)
+        if let name = editor.document.speakerNames?["\(speaker)"]?.nonEmpty {
+            Button(TXL.f("speakers.findInHistory", "Buscar a %@ en el historial", name)) {
+                LibraryStore.shared.query = name
+                WorkspaceState.shared.columnVisibility = .all
+            }
+        }
+    }
+
     private func row(_ speaker: Int) -> some View {
         let selected = editor.selectedSpeaker == speaker
         let isSaved = recognisesVoices && voices.savedSpeakers(of: editor.document).contains(speaker)
-        return HStack(spacing: 8) {
+        return HStack(spacing: TX.Space.s8) {
             SpeakerMark(index: speaker, size: 10)
             if renaming == speaker {
                 TextField("", text: $draft)
@@ -167,9 +223,15 @@ struct SpeakersTab: View {
                 }
             }
             Spacer(minLength: TX.Space.s8)
-            Text(share(of: speaker))
+            Text("\(Int(((editor.speakerStats[speaker]?.share ?? 0) * 100).rounded())) %")
                 .font(TX.Typography.meta)
+                .help(share(of: speaker))
                 .foregroundStyle(TX.Colors.textSecondary)
+            Menu { actions(speaker) } label: { Image(systemName: "ellipsis").font(TX.Typography.secondary) }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(TXL.t("speakers.actions", "Renombrar o fusionar"))
         }
         .padding(.horizontal, TX.Space.s8)
         .frame(height: 36)
@@ -177,24 +239,19 @@ struct SpeakersTab: View {
         .padding(.vertical, TX.Space.s4)
         .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(selected ? TX.Colors.selectionRow : .clear))
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { draft = editor.speakerName(speaker); renaming = speaker }
+        .onTapGesture(count: 2) { rename(speaker) }
         .onTapGesture { editor.selectSpeaker(selected ? nil : speaker) }
-        .contextMenu {
-            Button(TXL.f("speaker.rename", "Renombrar %@…", editor.speakerName(speaker))) {
-                draft = editor.speakerName(speaker); renaming = speaker
-            }
-            Menu(TXL.t("speaker.mergeWith", "Fusionar con…")) {
-                ForEach(editor.speakers.filter { $0 != speaker }, id: \.self) { other in
-                    Button(editor.speakerName(other)) { SpeakerActions.confirmMerge(editor: editor, from: speaker, into: other) }
-                }
-            }
-        }
+        .contextMenu { actions(speaker) }
+        // As in Finder: Return renames and Space chooses.
+        .focusable(renaming != speaker)
+        .onKeyPress(.return) { guard renaming != speaker else { return .ignored }; rename(speaker); return .handled }
+        .onKeyPress(.space) { guard renaming != speaker else { return .ignored }; editor.selectSpeaker(selected ? nil : speaker); return .handled }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TXL.f("speakers.row.a11y", "%@, hablante %d, %@", editor.speakerName(speaker), speaker + 1, share(of: speaker)))
         .accessibilityValue(isSaved ? TXL.t("voices.isSaved", "Su voz está guardada para reconocerla en otra grabación") : "")
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { editor.selectSpeaker(selected ? nil : speaker) }
-        .accessibilityAction(named: TXL.t("speakers.rename.a11y", "Renombrar")) { draft = editor.speakerName(speaker); renaming = speaker }
+        .accessibilityAction(named: TXL.t("speakers.rename.a11y", "Renombrar")) { rename(speaker) }
         .accessibilityActions {
             ForEach(editor.speakers.filter { $0 != speaker }, id: \.self) { other in
                 Button(TXL.f("speakers.mergeWithName", "Fusionar con %@", editor.speakerName(other))) {
@@ -223,8 +280,8 @@ struct AITab: View {
                         if case .unavailable(let reason) = ai.availability { unavailable(reason) }
                         if ai.needsPermission { CloudPermissionNotice() }
                         if ai.doesNotKnow(editor.document.language) { unknownLanguage }
-                        NotesBlock(editor: editor, isEnabled: enabled)
-                        summaryBlock
+                        SummaryBlock(editor: editor, isEnabled: enabled).id(editor.id)
+                        TXSeparator()
                         titleBlock
                         tagsBlock
                         if let messages = ai.chats[id], !messages.isEmpty {
@@ -250,8 +307,8 @@ struct AITab: View {
     // MARK: Provider
 
     private func unavailable(_ reason: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(TX.Colors.warning).accessibilityHidden(true)
                 Text(reason)
                     .font(TX.Typography.secondary)
@@ -272,13 +329,13 @@ struct AITab: View {
     }
 
     private var providerMenu: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
             ProcessingLine(work: .ai, place: ai.place)
             providerChoice
             if !ai.place.isThisMac, !ai.needsPermission { CloudPermissionNotice() }
         }
-        .padding(.horizontal, TX.Space.s12)
-        .padding(.bottom, TX.Space.s12)
+        .padding(.horizontal, TX.Space.s16)
+        .padding(.bottom, TX.Space.s16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -308,30 +365,33 @@ struct AITab: View {
 
     // MARK: Blocks (pending vs finished)
 
+    /// «Título … Sugerir»
     private func actionRow(_ title: String, task: AIController.AITask) -> some View {
         HStack {
+            Text(title).font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
+            Spacer()
             if ai.running[id] == task {
                 Button(TXL.t("ai.stop", "Detener")) { ai.cancel(task, document: id) }
-                    .buttonStyle(TXSecondaryButtonStyle(size: .small))
+                    .buttonStyle(TXBorderlessButtonStyle())
             } else {
-                Button(title) { ai.run(task, editor: editor) }
-                    .buttonStyle(TXSecondaryButtonStyle(size: .small))
+                Button(TXL.t("ai.suggest", "Sugerir")) { ai.run(task, editor: editor) }
+                    .buttonStyle(TXBorderlessButtonStyle())
                     .disabled(!enabled || ai.running[id] != nil)
+                    .accessibilityLabel(TXL.f("ai.suggest.a11y", "Sugerir: %@", title))
             }
-            Spacer()
         }
     }
 
     private func pending(_ task: AIController.AITask) -> some View {
         Group {
             if ai.running[id] == task {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: TX.Space.s8) {
                     Text(TXL.f("ai.generating", "Generando con %@…", ai.providerName))
                         .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                     TXProgressLine(kind: .indeterminate)
                 }
             } else if let error = ai.failures[id]?[task] {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(TX.Colors.error).accessibilityHidden(true)
                     Text(TXL.f("ai.incomplete", "Respuesta incompleta · %@", error))
                         .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary)
@@ -344,8 +404,8 @@ struct AITab: View {
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            actionRow(TXL.t("ai.suggestTitle", "Sugerir título"), task: .title)
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            actionRow(TXL.t("ai.title", "Título"), task: .title)
             pending(.title)
             if let suggestion = ai.titleSuggestion[id] ?? editor.document.aiTitle, ai.running[id] != .title,
                suggestion != editor.document.title {
@@ -363,35 +423,9 @@ struct AITab: View {
         }
     }
 
-    private var summaryBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if ai.running[id] != .summary, !(editor.document.aiSummary ?? "").isEmpty {
-                TXGroupHeader(title: TXL.t("ai.summary", "Resumen"))
-            } else {
-                actionRow(TXL.t("ai.summarize", "Resumir"), task: .summary)
-            }
-            pending(.summary)
-            if let summary = editor.document.aiSummary, !summary.isEmpty, ai.running[id] != .summary {
-                Text(summary)
-                    .font(TX.Typography.ui)
-                    .lineSpacing(5)
-                    .foregroundStyle(TX.Colors.textPrimary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    CopyButton { summary }
-                        .buttonStyle(TXSecondaryButtonStyle(size: .small))
-                    Button(TXL.t("ai.regenerate", "Volver a generar")) { ai.run(.summary, editor: editor) }
-                        .buttonStyle(TXBorderlessButtonStyle())
-                        .disabled(!enabled)
-                }
-            }
-        }
-    }
-
     private var tagsBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            actionRow(TXL.t("ai.suggestTags", "Sugerir etiquetas"), task: .tags)
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            actionRow(TXL.t("ai.tags", "Etiquetas"), task: .tags)
             pending(.tags)
             if let saved = editor.document.aiTags, !saved.isEmpty, (ai.tagSuggestion[id] ?? []).isEmpty { FlowTags(tags: saved) }
             if let tags = ai.tagSuggestion[id], !tags.isEmpty, ai.running[id] != .tags {
@@ -409,7 +443,7 @@ struct AITab: View {
     // MARK: Questions (blocks without bubbles)
 
     private func message(_ message: AIController.ChatMessage) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
             Text(message.author)
                 .font(TX.Typography.meta)
                 .foregroundStyle(TX.Colors.textSecondary)
@@ -424,7 +458,7 @@ struct AITab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if message.incomplete {
-                HStack(spacing: 6) {
+                HStack(spacing: TX.Space.s8) {
                     Text(TXL.t("ai.chat.incomplete", "Respuesta incompleta"))
                         .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                     Button(TXL.t("ai.tryAgain", "Volver a intentar")) { ai.retryLast(editor) }
@@ -449,7 +483,7 @@ struct AITab: View {
                     .accessibilityLabel(TXL.t("ai.stop", "Detener"))
             }
         }
-        .padding(TX.Space.s12)
+        .padding(TX.Space.s16)
     }
 }
 
@@ -464,7 +498,7 @@ struct ChatField: View {
         TextField(placeholder, text: $text, axis: .vertical)
             .lineLimit(2...6)
             .font(TX.Typography.ui)
-            .padding(.vertical, 6)
+            .padding(.vertical, TX.Space.s8)
             .txField(height: nil)
             .focused($focused)
             .onKeyDown(active: focused, allowTextInput: true) { event in
@@ -484,68 +518,82 @@ struct ChatField: View {
 
 struct DetailsTab: View {
     @ObservedObject var editor: DocumentEditor
+    @State private var showsTechnical = false
 
     var body: some View {
         let doc = editor.document
         let segments = editor.document.segments?.filter { !$0.isDeleted } ?? []
         let report = editor.anomalyReport
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                TXGroupHeader(title: TXL.t("details.group.document", "Documento"))
+            VStack(alignment: .leading, spacing: TX.Space.s8) {
                 detail(TXL.t("details.created", "Creada"), TXFormat.longDateTime(doc.createdAt))
                 detail(TXL.t("details.duration", "Duración"), TXFormat.longDuration(editor.documentDuration))
                 detail(TXL.t("details.language", "Idioma"), TXFormat.languageName(doc.language))
                 if let modelId = doc.modelId {
-                    let descriptor = ModelCatalog.descriptor(id: modelId)
-                    detail(TXL.t("details.model", "Modelo"), descriptor?.displayName ?? modelId)
-                    if let engine = descriptor?.engine.badge ?? doc.engine { detail(TXL.t("details.engine", "Motor"), engine) }
-                    detail(TXL.t("details.technicalId", "ID técnico"), modelId)
+                    detail(TXL.t("details.model", "Modelo"), ModelCatalog.descriptor(id: modelId)?.displayName ?? modelId)
                 } else {
                     detail(TXL.t("details.model", "Modelo"), doc.engine == "youtube"
                         ? TXL.t("link.method.subtitles.tag", "Subtítulos de YouTube") : TXL.t("editor.modelUnknown", "Modelo desconocido"))
                 }
-                detail(TXL.t("details.segments", "Segmentos"), TXFormat.integer(segments.count))
                 detail(TXL.t("details.words", "Palabras"), TXFormat.integer(doc.text.split(whereSeparator: { $0.isWhitespace }).count))
                 detail(TXL.t("details.favorites", "Favoritos"), TXFormat.integer(segments.filter(\.isFavorite).count))
                 if let context = doc.context {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: TX.Space.s4) {
                         Text(TXL.t("context.button", "Contexto")).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
                         Text(context).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textPrimary).textSelection(.enabled)
                     }
                 }
-                TXGroupHeader(title: TXL.t("details.group.quality", "Calidad")).padding(.top, TX.Space.s12)
-                detail(TXL.t("inspector.details.audio_coverage", "Texto en el audio"), report.textShare.map { "\(Int($0 * 100)) %" } ?? "—",
-                       isWarning: isLowText(report))
-                Text(TXL.t("details.coverage.help", "Parte del audio que tiene texto. Los silencios y la música la bajan."))
-                    .font(TX.Typography.secondary)
-                    .foregroundStyle(TX.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                detail(TXL.t("inspector.details.longest_empty", "Mayor parte sin texto"),
-                       report.longestEmptyStretch.map { TXFormat.timestamp($0.upperBound - $0.lowerBound, documentDuration: editor.documentDuration) } ?? "—",
-                       isWarning: isEmptyStretch(report))
-                detail(TXL.t("inspector.details.repetitions", "Frases repetidas"), "\(report.repeatedSentenceCount)", isWarning: isStuck(report))
-                detail(TXL.t("details.wordTimestamps", "Tiempos por palabra"),
-                       editor.hasWordTimestamps ? TXL.t("common.yes", "Sí") : TXL.t("common.no", "No"))
-                if let url = doc.sourceURL {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(url.isFileURL ? TXL.t("details.audio", "Audio guardado") : TXL.t("details.link", "Enlace"))
-                            .font(TX.Typography.meta).foregroundStyle(TX.Colors.textSecondary)
-                        Text(url.isFileURL ? TXFormat.displayPath(url.path) : url.absoluteString)
-                            .font(TX.Typography.technical)
-                            .foregroundStyle(TX.Colors.textPrimary)
-                            .lineLimit(3)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                        if url.isFileURL, FileManager.default.fileExists(atPath: url.path) {
-                            Button(TXL.t("common.showInFinder", "Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                                .buttonStyle(TXBorderlessButtonStyle())
-                                .padding(.leading, -6)
-                        }
-                    }
-                    .padding(.top, TX.Space.s12)
-                }
+                if let url = doc.sourceURL { source(url) }
+                TXFoldButton(title: TXL.t("details.technical", "Datos técnicos"), isOpen: $showsTechnical)
+                    .font(TX.Typography.uiMedium)
+                    .foregroundStyle(TX.Colors.textPrimary)
+                    .padding(.top, TX.Space.s8)
+                if showsTechnical { technical(doc, segments: segments.count, report: report) }
             }
             .padding(TX.Space.s16)
+        }
+        .onAppear { showsTechnical = report.warning != nil }
+    }
+
+    @ViewBuilder private func technical(_ doc: Transcription, segments: Int, report: AnomalyReport) -> some View {
+        if let modelId = doc.modelId {
+            if let engine = ModelCatalog.descriptor(id: modelId)?.engine.badge ?? doc.engine { detail(TXL.t("details.engine", "Motor"), engine) }
+            detail(TXL.t("details.technicalId", "ID técnico"), modelId)
+        }
+        detail(TXL.t("details.segments", "Segmentos"), TXFormat.integer(segments))
+        detail(TXL.t("inspector.details.audio_coverage", "Texto en el audio"), report.textShare.map { "\(Int($0 * 100)) %" } ?? "—",
+               isWarning: isLowText(report))
+        Text(TXL.t("details.coverage.help", "Parte del audio que tiene texto. Los silencios y la música la bajan."))
+            .font(TX.Typography.secondary)
+            .foregroundStyle(TX.Colors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+        detail(TXL.t("inspector.details.longest_empty", "Mayor parte sin texto"),
+               report.longestEmptyStretch.map { TXFormat.timestamp($0.upperBound - $0.lowerBound, documentDuration: editor.documentDuration) } ?? "—",
+               isWarning: isEmptyStretch(report))
+        detail(TXL.t("inspector.details.repetitions", "Frases repetidas"), "\(report.repeatedSentenceCount)", isWarning: isStuck(report))
+        detail(TXL.t("details.wordTimestamps", "Tiempos por palabra"),
+               editor.hasWordTimestamps ? TXL.t("common.yes", "Sí") : TXL.t("common.no", "No"))
+        if let url = doc.sourceURL, url.isFileURL {
+            Text(TXFormat.displayPath(url.path))
+                .font(TX.Typography.technical)
+                .foregroundStyle(TX.Colors.textSecondary)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private func source(_ url: URL) -> some View {
+        if !url.isFileURL {
+            Link(destination: url) { Text(url.absoluteString).font(TX.Typography.secondary).lineLimit(2).truncationMode(.middle) }
+                .accessibilityLabel(TXL.t("details.link", "Enlace"))
+        } else if FileManager.default.fileExists(atPath: url.path) {
+            HStack {
+                Text(TXL.t("details.audio", "Audio guardado")).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
+                Spacer()
+                Button(TXL.t("common.showInFinder", "Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    .buttonStyle(TXBorderlessButtonStyle())
+            }
         }
     }
 

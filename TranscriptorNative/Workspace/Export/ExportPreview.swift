@@ -38,7 +38,7 @@ struct ExportPreview: View {
                         .foregroundStyle(TX.Colors.textPrimary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(TX.Space.s12)
+                        .padding(TX.Space.s16)
                 }
             case .picture(let image):
                 ScrollView {
@@ -46,21 +46,20 @@ struct ExportPreview: View {
                         .resizable()
                         .scaledToFit()
                         .overlay(Rectangle().strokeBorder(TX.Colors.border, lineWidth: 1))
-                        .padding(TX.Space.s12)
+                        .padding(TX.Space.s16)
                 }
             case .parts(let parts):
                 VStack(alignment: .leading, spacing: TX.Space.s8) {
                     ForEach(parts, id: \.self) { Text($0).font(TX.Typography.ui).foregroundStyle(TX.Colors.textPrimary) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(TX.Space.s12)
+                .padding(TX.Space.s16)
             case .failed(let message):
-                Text(message).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary).padding(TX.Space.s12)
+                Text(message).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary).padding(TX.Space.s16)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(TX.Colors.bgWindow))
-        .overlay(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).strokeBorder(TX.Colors.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(TX.Colors.bgSurface))
         .clipShape(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TXL.t("export.preview", "Vista previa"))

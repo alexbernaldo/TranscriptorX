@@ -107,7 +107,7 @@ struct TXBorderlessButtonStyle: ButtonStyle {
                 .font(TX.Typography.uiMedium)
                 .foregroundStyle(isEnabled ? tint : TX.Colors.textDisabled)
                 .lineLimit(1)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, TX.Space.s8)
                 .frame(minHeight: TX.Size.minHit)
                 .background(
                     RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous)
@@ -129,7 +129,7 @@ struct TXIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         HoverTracking { hovering in
             configuration.label
-                .font(.system(size: iconSize, weight: .regular))
+                .font(.system(size: iconSize * TX.Typography.scale, weight: .regular))
                 .foregroundStyle(foreground)
                 .frame(width: TX.Size.minHit, height: TX.Size.minHit)
                 .background(
@@ -196,7 +196,7 @@ struct TXStatusTag: View {
             .font(TX.Typography.meta)
             .foregroundStyle(kind == .neutral ? TX.Colors.textSecondary : TX.Colors.textPrimary)
             .lineLimit(1)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, TX.Space.s8)
             .frame(height: 18)
             .background(
                 RoundedRectangle(cornerRadius: TX.Radius.tag, style: .continuous)
@@ -213,7 +213,7 @@ struct TXChip: View {
             .font(TX.Typography.meta)
             .foregroundStyle(TX.Colors.textSecondary)
             .lineLimit(1)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, TX.Space.s8)
             .frame(height: 18)
             .background(RoundedRectangle(cornerRadius: TX.Radius.tag, style: .continuous).fill(TX.Colors.bgControl))
     }
@@ -289,7 +289,7 @@ struct WaitingFragments: View {
     var body: some View {
         Group {
             if reduceMotion {
-                HStack(spacing: 4) {
+                HStack(spacing: TX.Space.s4) {
                     ForEach(0..<3, id: \.self) { _ in Capsule().fill(color).opacity(0.6).frame(width: 6, height: 2) }
                 }
             } else {
@@ -298,36 +298,6 @@ struct WaitingFragments: View {
         }
         .frame(width: 26, height: 2)
         .accessibilityHidden(true)
-    }
-}
-
-/// Five vertical fragments that follow an audio level (0…1). Used by recording, panel and dictation.
-struct LevelFragments: View {
-    var level: Float
-    var color: Color = TX.Colors.accentFill
-    var height: CGFloat = 16
-    /// When true the fragments align into a flat line (dictation "Transcribing").
-    var aligned = false
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 2) {
-            ForEach(0..<5, id: \.self) { i in
-                let active = Self.isActive(i, level: level)
-                Capsule()
-                    .fill(color.opacity(aligned ? 1 : (active ? 1 : 0.3)))
-                    .frame(width: aligned ? 6 : 3, height: aligned ? 3 : Self.barHeight(i, level: level, of: height))
-            }
-        }
-        .frame(height: height)
-        .accessibilityHidden(true)
-    }
-
-    static let shape: [CGFloat] = [0.45, 0.75, 1, 0.75, 0.45]
-
-    static func isActive(_ index: Int, level: Float) -> Bool { level > Float(index) / 5 }
-
-    static func barHeight(_ index: Int, level: Float, of height: CGFloat) -> CGFloat {
-        max(3, height * shape[index] * (0.35 + 0.65 * CGFloat(min(max(level, 0), 1))))
     }
 }
 
@@ -382,13 +352,89 @@ struct SpeakerShape: Shape {
     }
 }
 
+// MARK: - Fold
+
+/// A title that shows and hides what is below it.
+struct TXFoldButton: View {
+    let title: String
+    /// What is inside that matters even when it is closed.
+    var detail: String? = nil
+    @Binding var isOpen: Bool
+
+    var body: some View {
+        Button { isOpen.toggle() } label: {
+            HStack(spacing: TX.Space.s8) {
+                Image(systemName: "chevron.right")
+                    .font(TX.Typography.meta)
+                    .foregroundStyle(TX.Colors.textSecondary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+                Text(title)
+                if let detail, !isOpen {
+                    Text(detail)
+                        .font(TX.Typography.secondary)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOpen ? TXL.t("a11y.open", "abierto") : [TXL.t("a11y.closed", "cerrado"), detail].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+// MARK: - Callout
+
+/// One line above the text with something to decide about the document.
+struct TXCallout<Actions: View>: View {
+    let icon: String
+    let text: String
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
+            Image(systemName: icon)
+                .foregroundStyle(TX.Colors.textSecondary)
+                .accessibilityHidden(true)
+            Text(text)
+                .foregroundStyle(TX.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: TX.Space.s8)
+            HStack(spacing: TX.Space.s4) { actions }.fixedSize()
+        }
+        .font(TX.Typography.secondary)
+        .padding(.vertical, TX.Space.s4)
+        .padding(.leading, TX.Space.s16)
+        .padding(.trailing, TX.Space.s4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TX.Colors.bgSurface, in: RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct TXCloseButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: "xmark") }
+            .buttonStyle(TXIconButtonStyle(iconSize: 12))
+            .help(label)
+            .accessibilityLabel(label)
+    }
+}
+
 // MARK: - Group header
 
 struct TXGroupHeader: View {
     let title: String
     var trailing: String? = nil
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: TX.Space.s8) {
             Text(title)
                 .font(TX.Typography.uiSemibold)
                 .foregroundStyle(TX.Colors.textSecondary)
@@ -413,7 +459,7 @@ struct TXEmptyState<Action: View>: View {
     @ViewBuilder var action: () -> Action
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: TX.Space.s16) {
             if showsMark {
                 CruceSymbol(style: .mono(TX.Colors.textTertiary)).frame(width: 40, height: 40)
             } else if let systemImage {
@@ -435,7 +481,7 @@ struct TXEmptyState<Action: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             action()
-                .padding(.top, 4)
+                .padding(.top, TX.Space.s4)
         }
         .frame(maxWidth: .infinity)
     }
@@ -462,7 +508,7 @@ struct TXFieldChrome: ViewModifier {
         content
             .textFieldStyle(.plain)
             .font(TX.Typography.ui)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, TX.Space.s8)
             .frame(minHeight: height)
             .background(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous).fill(TX.Colors.bgSurface))
             .overlay(
@@ -567,9 +613,9 @@ struct TXChoiceRow<Label: View, Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: TX.Space.s12) {
+        HStack(spacing: TX.Space.s8) {
             Button(action: action) {
-                HStack(spacing: TX.Space.s12) {
+                HStack(spacing: TX.Space.s8) {
                     Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                         .font(TX.Typography.icon)
                         .foregroundStyle(isSelected ? TX.Colors.accentFill : TX.Colors.textSecondary)
@@ -583,11 +629,9 @@ struct TXChoiceRow<Label: View, Trailing: View>: View {
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             trailing()
         }
-        .padding(TX.Space.s12)
+        .padding(TX.Space.s16)
         .background(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous)
             .fill(isSelected ? TX.Colors.selectionRow : hovering ? TX.Colors.bgHover : .clear))
-        .overlay(RoundedRectangle(cornerRadius: TX.Radius.control, style: .continuous)
-            .strokeBorder(isSelected ? TX.Colors.accentFill : TX.Colors.separator))
         .onHover { hovering = $0 }
     }
 }

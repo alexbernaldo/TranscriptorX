@@ -451,12 +451,19 @@ class TranscriptionService: NSObject {
         }
         try Task.checkCancellation()
 
-        var ownSettings = settings
-        ownSettings.enableDiarization = false
-        let own = try await transcribeOne(
-            microphone, modelId: modelId, settings: ownSettings, skipsSilence: true,
-            onProgress: { onProgress($0 / 2) }, onSegment: onSegment, onPhase: onPhase)
-        let others = try await transcribeOne(
+        // Several people can speak at each side, and the number is of both together.
+        let people = settings.enableDiarization ? settings.speakerCount : nil
+        settings.speakerCount = nil
+        if people == 1 { settings.enableDiarization = false }
+        var own = try await transcribeOne(
+            microphone, modelId: modelId, settings: settings, skipsSilence: true,
+            onProgress: { onProgress($0 / 2) }, onSegment: onSegment,
+            onPhase: { phase in
+                // The text of the other side comes after.
+                if case .detectingSpeakers = phase { return }
+                onPhase?(phase)
+            })
+        var others = try await transcribeOne(
             system, modelId: modelId, settings: settings, skipsSilence: true,
             onProgress: { onProgress(0.5 + $0 / 2) }, onSegment: onSegment,
             onPhase: { phase in
@@ -466,24 +473,47 @@ class TranscriptionService: NSObject {
                 onPhase?(phase)
             })
 
-        let merged = MeetingTranscriptMerger.merge(
-            microphone: own.segments, system: others.segments, echoDelay: MeetingTranscriptMerger.echoDelay(for: engine))
+        let echoDelay = MeetingTranscriptMerger.echoDelay(for: engine)
+        if let people, people > 1 {
+            // Without the echo, which is of nobody here.
+            own.segments = MeetingTranscriptMerger.removingEcho(from: own.segments, of: others.segments, echoDelay: echoDelay)
+            try await lookForMore(people, microphone: microphone, system: system, own: &own.segments, others: &others.segments, onPhase: onPhase)
+        }
+        let merged = MeetingTranscriptMerger.merge(microphone: own.segments, system: others.segments, echoDelay: echoDelay, people: people)
         var result = TranscriptionResult(segments: merged.segments)
+        if people == 1 { for index in result.segments.indices { result.segments[index].speaker = 0 } }
         result.language = others.language ?? own.language
-        result.speakerDetectionError = others.speakerDetectionError
+        result.speakerDetectionError = others.speakerDetectionError ?? own.speakerDetectionError
         result.failedFilters = AudioFilter.allCases.filter { own.failedFilters.contains($0) || others.failedFilters.contains($0) }
         let unheard = MeetingTranscriptMerger.unheard(
             microphone: own.unheardSpans ?? [], system: others.unheardSpans ?? [], systemSegments: others.segments)
         let isCompared = own.unheardSpans != nil && others.unheardSpans != nil
         result.unheardSpans = isCompared || !unheard.isEmpty ? unheard : nil
-        var names: [String: String] = [:]
-        if let me = merged.me { names["\(me)"] = TXL.t("speakers.me", "Yo") }
-        if let others = merged.others { names["\(others)"] = TXL.t("speakers.others", "Los demás") }
-        result.speakerNames = names
+        result.speakerNames = people == 1 ? [:] : merged.names
         AppLogger.shared.log(
             "Meeting: \(own.segments.count) segments of the microphone and \(others.segments.count) of the Mac, \(merged.segments.count) kept",
             category: .transcription)
         return result
+    }
+
+    /// When fewer people were found than the user says, the side where more is said is heard again for the ones that are missing.
+    private func lookForMore(
+        _ people: Int, microphone: URL, system: URL, own: inout [TranscriptionSegment], others: inout [TranscriptionSegment], onPhase: ((JobPhase) -> Void)?
+    ) async throws {
+        func voices(_ track: [TranscriptionSegment]) -> Int { track.isEmpty ? 0 : max(1, MeetingTranscriptMerger.voices(in: track).count) }
+        func seconds(_ track: [TranscriptionSegment]) -> TimeInterval { track.reduce(0) { $0 + $1.endTime - $1.startTime } }
+        let missing = people - voices(own) - voices(others)
+        guard missing > 0, !own.isEmpty || !others.isEmpty else { return }
+        let isOwn = seconds(own) > seconds(others), track = isOwn ? own : others
+        do {
+            let samples = try AudioLoader.samples(from: isOwn ? microphone : system)
+            let turns = try await SpeakerDiarizationService.shared.diarize(samples, speakers: voices(track) + missing) { onPhase?(JobPhase($0)) }
+            let assigned = SpeakerAssignment.assign(track, turns: turns, isCounted: true)
+            if isOwn { own = assigned } else { others = assigned }
+        } catch {
+            try Task.checkCancellation()
+            AppLogger.shared.logError(error, context: "Speakers missing", category: .transcription)
+        }
     }
 
     private func transcribeOne(
@@ -510,7 +540,7 @@ class TranscriptionService: NSObject {
             onPhase?(JobPhase(update))
         }
         let meanwhile = settings.enableDiarization && PipelinePolicy.identifiesSpeakersMeanwhile(engine)
-        async let early = meanwhile ? Self.speakers(in: audio, progress: onSpeakers) : nil
+        async let early = meanwhile ? Self.speakers(in: audio, count: settings.speakerCount, progress: onSpeakers) : nil
 
         var result = try await transcribe(
             audio, engine: engine, modelId: modelId, settings: settings,
@@ -521,11 +551,11 @@ class TranscriptionService: NSObject {
             isWaitingForSpeakers.withLock { $0 = true }
             onPhase?(.detectingSpeakers(fraction: nil))
             var speakers = try await early
-            if speakers == nil { speakers = try await Self.speakers(in: audio, progress: onSpeakers) }
+            if speakers == nil { speakers = try await Self.speakers(in: audio, count: settings.speakerCount, progress: onSpeakers) }
             switch speakers {
             case .success(let turns):
                 SpeakerDiarizationService.exportDiagnostics(turns: turns, source: file)
-                result.segments = SpeakerAssignment.assign(result.segments, turns: turns)
+                result.segments = SpeakerAssignment.assign(result.segments, turns: turns, isCounted: settings.speakerCount != nil)
                 result.plainText = result.segments.map(\.text).joined(separator: " ")
                 AppLogger.shared.log("Speakers identified: \(Set(result.segments.compactMap(\.speaker)).count) in \(turns.count) turns", category: .transcription)
             case .failure(let error):
@@ -574,10 +604,10 @@ class TranscriptionService: NSObject {
 
     /// Throws only when the task is cancelled.
     private static func speakers(
-        in audio: PreparedAudio, progress: @escaping @Sendable (SpeakerDiarizationService.Progress) -> Void
+        in audio: PreparedAudio, count: Int?, progress: @escaping @Sendable (SpeakerDiarizationService.Progress) -> Void
     ) async throws -> Result<[SpeakerTurn], Error> {
         do {
-            return .success(try await SpeakerDiarizationService.shared.diarize(audio.samples, progress: progress))
+            return .success(try await SpeakerDiarizationService.shared.diarize(audio.samples, speakers: count, progress: progress))
         } catch {
             try Task.checkCancellation()
             return .failure(error)

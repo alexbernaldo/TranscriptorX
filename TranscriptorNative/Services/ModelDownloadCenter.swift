@@ -55,13 +55,14 @@ final class ModelDownloadCenter: ObservableObject {
         service.downloadBytesProgress = { [weak self] received, total in
             Task { @MainActor in self?.states[modelId] = .downloading(received: received, total: total) }
         }
+        let size = ModelStorageService.shared.downloadBytes(of: modelId)
         Task {
             do {
                 // Parakeet y Nemotron informan de una fracción; Whisper, de bytes (downloadBytesProgress).
                 try await service.downloadModel(modelId) { fraction in
                     guard ModelCatalog.descriptor(id: modelId)?.engine != .whisper else { return }
                     Task { @MainActor in
-                        self.states[modelId] = .downloading(received: Int64(fraction * 1000), total: 1000)
+                        self.states[modelId] = .downloading(received: Int64(fraction * Double(size)), total: size)
                     }
                 }
                 states[modelId] = nil

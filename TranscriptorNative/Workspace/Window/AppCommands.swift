@@ -129,6 +129,9 @@ struct AppCommands: Commands {
                 recording.isRecording ? recording.stop() : recording.primaryAction()
             }
             .keyboardShortcut(state.isRecording ? KeyboardShortcut(".", modifiers: .command) : nil)
+            Button(TXL.t("recording.mark", "Marcar momento")) { recording.mark() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(!state.isRecording)
         }
         CommandGroup(after: .saveItem) {
             Button(TXL.t("menu.saveProject", "Guardar como proyecto…")) {

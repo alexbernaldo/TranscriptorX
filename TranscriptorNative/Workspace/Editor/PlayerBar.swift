@@ -11,7 +11,7 @@ struct PlayerBar: View {
     var body: some View {
         VStack(spacing: 0) {
             TXSeparator()
-            HStack(spacing: 12) {
+            HStack(spacing: TX.Space.s8) {
                 Button { togglePlay() } label: {
                     Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                         .font(TX.Typography.uiSemibold)
@@ -130,9 +130,9 @@ struct FindBar: View {
 
     var body: some View {
         let state = editor.find ?? .init()
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(spacing: TX.Space.s8) {
+                HStack(spacing: TX.Space.s8) {
                     Menu {
                         Toggle(TXL.t("find.caseSensitive", "Mayúsculas"), isOn: binding(\.caseSensitive))
                         Toggle(TXL.t("find.wholeWord", "Palabra completa"), isOn: binding(\.wholeWord))
@@ -178,7 +178,7 @@ struct FindBar: View {
                     .accessibilityLabel(TXL.t("find.close.a11y", "Cerrar búsqueda"))
             }
             if state.showReplace {
-                HStack(spacing: 8) {
+                HStack(spacing: TX.Space.s8) {
                     TextField(TXL.t("find.replace.placeholder", "Reemplazar con"), text: binding(\.replacement))
                         .txField()
                         .frame(maxWidth: 280)
@@ -194,7 +194,7 @@ struct FindBar: View {
             }
         }
         .padding(.horizontal, TX.Space.s16)
-        .padding(.vertical, 6)
+        .padding(.vertical, TX.Space.s8)
         .frame(height: state.showReplace ? 76 : 40)
         .background(TX.Colors.bgSurface)
         .onAppear { focus = state.showReplace && !state.query.isEmpty ? .replace : .find }

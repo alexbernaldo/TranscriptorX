@@ -1,5 +1,4 @@
 import AppKit
-import EventKit
 
 enum MeetingState {
     case none
@@ -11,125 +10,59 @@ enum MeetingState {
     }
 }
 
-/// Detects when a meeting app (Zoom, Teams, Discord, FaceTime, Slack huddle)
-/// comes to the front and publishes a suggested calendar-event title.
-/// v1 never records automatically — it only posts `.meetingDetected`.
+/// Notices when a call starts and proposes to record it. It never records by itself.
+@MainActor
 final class MeetingWatcherService: ObservableObject {
     static let shared = MeetingWatcherService()
 
-    @Published var meetingState: MeetingState = .none {
-        didSet {
-            guard case .detected(let app, _) = meetingState else { return }
-            let shouldNotify: Bool
-            if case .detected(let oldApp, _) = oldValue {
-                shouldNotify = oldApp != app
-            } else {
-                shouldNotify = true
-            }
-            guard shouldNotify else { return }
-            var userInfo: [String: Any] = ["app": app]
-            if let title = meetingState.currentSuggestedTitle {
-                userInfo["suggestedTitle"] = title
-            }
-            NotificationCenter.default.post(name: .meetingDetected, object: nil, userInfo: userInfo)
-        }
-    }
+    @Published private(set) var meetingState: MeetingState = .none
+
+    private static let interval: TimeInterval = 3
+    /// Some apps open the microphone for a moment to check it, and leave it for a moment when they change of device.
+    private static let looksToBelieve = 2
 
     private var timer: Timer?
-    private var lastBundleId: String?
-    private let meetingBundleIds: Set<String> = [
-        "com.zoom.xos", "us.zoom.xos", "com.microsoft.teams2",
-        "com.microsoft.teams", "com.tinyspeck.slackmacgap",
-        "com.apple.FaceTime", "com.discordapp.Discord"
-    ]
+    private var app: String?
+    private var looks = 0
 
     private init() {}
 
-    private var isSpanishUI: Bool {
-        UserDefaults.standard.string(forKey: "app_ui_language") == "es"
-    }
-
-    private func localized(_ spanish: String, _ english: String) -> String {
-        isSpanishUI ? spanish : english
-    }
-
     func start(enabled: Bool) {
-        guard enabled else {
-            stop()
-            return
-        }
+        guard enabled else { return stop() }
         guard timer == nil else { return }
-        let t = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            self?.refresh()
-        }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-        refresh()
+        let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
         AppLogger.shared.log("MeetingWatcher started", category: .app)
     }
 
     func stop() {
+        guard timer != nil else { return }
         timer?.invalidate()
-        timer = nil
-        lastBundleId = nil
-        if case .detected = meetingState {
-            meetingState = .none
-        }
+        (timer, app, looks) = (nil, nil, 0)
+        meetingState = .none
         AppLogger.shared.log("MeetingWatcher stopped", category: .app)
     }
 
-    private func refresh() {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              let bid = app.bundleIdentifier else { return }
-        if meetingBundleIds.contains(bid) {
-            guard lastBundleId != bid else { return }
-            lastBundleId = bid
-            let name = app.localizedName ?? bid
-            Task { [weak self] in
-                await self?.detectTitle(appName: name, bundleId: bid)
-            }
-        } else if lastBundleId != nil {
-            lastBundleId = nil
-            meetingState = .none
-        }
+    private func look() {
+        let hearing = CallDetector.bundlesHearing() ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map { [$0] } ?? []
+        see(CallDetector.app(hearing: hearing))
     }
 
-    private func detectTitle(appName: String, bundleId: String) async {
-        let store = EKEventStore()
-        // Calendar access is requested only when the user turns on «Detectar reuniones» (spec 8.5);
-        // here it is only read if already granted.
-        let status = EKEventStore.authorizationStatus(for: .event)
-        let granted: Bool
-        if #available(macOS 14.0, *) {
-            granted = status == .fullAccess
-        } else {
-            granted = status == .authorized
-        }
-
-        var eventTitle: String?
-        if granted {
-            let now = Date()
-            let pred = store.predicateForEvents(
-                withStart: now.addingTimeInterval(-300),
-                end: now.addingTimeInterval(300),
-                calendars: nil
-            )
-            let events = store.events(matching: pred)
-            eventTitle = events.first(where: { $0.startDate <= now && $0.endDate >= now })?.title
-                ?? events.first?.title
-        } else {
-            AppLogger.shared.log(
-                "Calendar access denied — using fallback meeting title",
-                category: .app
-            )
-        }
-
-        let suggested = eventTitle ?? String(
-            format: localized("Reunión en %@", "Meeting in %@"),
-            appName
-        )
-        await MainActor.run { [weak self] in
-            self?.meetingState = .detected(app: appName, suggestedTitle: suggested)
+    /// What there is now. A call starts or ends when it is seen twice.
+    func see(_ found: String?) {
+        guard found != app else { return looks = 0 }
+        looks += 1
+        guard looks >= Self.looksToBelieve else { return }
+        (app, looks) = (found, 0)
+        guard let found else { return meetingState = .none }
+        Task {
+            let event = await MeetingCalendar.current()
+            guard app == found else { return }
+            let title = event?.title ?? TXL.f("meeting.title", "Reunión en %@", found)
+            meetingState = .detected(app: found, suggestedTitle: title)
+            NotificationCenter.default.post(name: .meetingDetected, object: nil, userInfo: ["app": found, "suggestedTitle": event?.title as Any])
         }
     }
 }

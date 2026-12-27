@@ -7,17 +7,20 @@ import SQLite3
 /// deja estas columnas a NULL al guardar; `completeOldRows` las vuelve a rellenar.
 /// v4 (voces): cómo suena cada persona a la que el usuario ha puesto nombre (`VoicePrint`).
 /// v5 (preguntas): los trozos de cada documento, para buscar en todo el historial (`Passage`).
+/// v6 (nombres): quién habla en cada documento, para decirlo en la lista y buscar a una persona.
 enum TranscriptionSchema {
-    static let currentVersion = 5
+    static let currentVersion = 6
 
     private static let addedColumns = [
         ("model_id", "TEXT"), ("engine", "TEXT"),
         ("speaker_count", "INTEGER"), ("has_favorites", "INTEGER"), ("source_url", "TEXT"),
+        ("speaker_names", "TEXT"),
     ]
     /// Holds everything that the list needs: the rows themselves, with the whole document inside, are not read.
     private static let listIndex = """
-        CREATE INDEX IF NOT EXISTS idx_trans_list ON transcriptions(
-            deleted_at, created_at DESC, id, title, duration, speaker_count, has_favorites, source_url, language);
+        DROP INDEX IF EXISTS idx_trans_list;
+        CREATE INDEX IF NOT EXISTS idx_trans_list_names ON transcriptions(
+            deleted_at, created_at DESC, id, title, duration, speaker_count, has_favorites, source_url, language, speaker_names);
         """
 
     /// Two models do not hear the same, so what one hears is never compared with what the other does.

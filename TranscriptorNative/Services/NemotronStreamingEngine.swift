@@ -35,6 +35,64 @@ actor NemotronStreamingEngine {
     private var currentVariantDir: URL?
     private var currentMultilingualManager: StreamingNemotronMultilingualAsrManager?
     private var currentEnglishManager: StreamingNemotronAsrManager?
+    /// The multilingual model in memory, for more than one voice at once.
+    private var shared: SharedNemotronMultilingualModels?
+    /// The second voice of a meeting.
+    private var secondVoice: LiveManager?
+
+    /// One voice that is written while it is heard.
+    private enum LiveManager {
+        case multilingual(StreamingNemotronMultilingualAsrManager)
+        case english(StreamingNemotronAsrManager)
+
+        func process(_ buffer: AVAudioPCMBuffer) async throws {
+            switch self {
+            case .multilingual(let manager): _ = try await manager.process(samples: buffer.toFloatArray())
+            case .english(let manager): _ = try await manager.process(audioBuffer: buffer)
+            }
+        }
+
+        var partial: LiveVoice {
+            get async {
+                switch self {
+                case .multilingual(let manager): return LiveVoice(await manager.getPartialTranscript(), await manager.getTokenTimings())
+                case .english(let manager): return LiveVoice(await manager.getPartialTranscript(), await manager.getTokenTimings())
+                }
+            }
+        }
+
+        func finish() async throws -> LiveVoice {
+            switch self {
+            case .multilingual(let manager):
+                let (text, timings) = try await manager.finishWithTokenTimings()
+                return LiveVoice(text, timings)
+            case .english(let manager):
+                let (text, timings) = try await manager.finishWithTokenTimings()
+                return LiveVoice(text, timings)
+            }
+        }
+
+        func reset() async {
+            switch self {
+            case .multilingual(let manager): await manager.reset()
+            case .english(let manager): await manager.reset()
+            }
+        }
+    }
+
+    /// What a voice has said until now, with the moment of each word.
+    struct LiveVoice {
+        var text = ""
+        private var timings: [TokenTiming] = []
+
+        init() {}
+
+        fileprivate init(_ text: String, _ timings: [TokenTiming]) { (self.text, self.timings) = (text, timings) }
+
+        var words: [WordSentenceGrouping.TimedWord] {
+            buildWordTimings(from: timings).map { .init(start: $0.startTime, end: $0.endTime, text: $0.word) }
+        }
+    }
 
     private init() {
         Task { @MainActor in
@@ -143,7 +201,14 @@ actor NemotronStreamingEngine {
         }
         await cleanup()
         let manager = StreamingNemotronMultilingualAsrManager()
-        try await manager.loadModels(from: dir)
+        do {
+            let models = try await StreamingNemotronMultilingualAsrManager.preloadShared(from: dir)
+            try await manager.loadFromShared(models)
+            shared = models
+        } catch {
+            AppLogger.shared.log("The live model cannot hear two voices: \(error.localizedDescription)", level: .warning, category: .model)
+            try await manager.loadModels(from: dir)
+        }
         await manager.setLanguage(hint)
         currentModelId = Self.multilingualId
         currentChunkMs = chunkMs
@@ -171,57 +236,80 @@ actor NemotronStreamingEngine {
     // MARK: - Sesión en vivo (grabación)
 
     private var liveModelId: String?
+    private var liveVoices: [LiveManager] = []
 
     /// Prepara una sesión en vivo. Lanza `modelNotFound` si el tramo elegido no está descargado.
-    func startLiveSession(modelId: String, language: String, chunkMs: Int) async throws {
+    /// - Parameter voices: two for a meeting, so that nobody covers the other
+    /// - Returns: how many it can hear
+    @discardableResult
+    func startLiveSession(modelId: String, language: String, chunkMs: Int, voices: Int = 1) async throws -> Int {
         await ModelMemoryManager.shared.beginUse(modelId)
         do {
             if modelId == Self.englishId {
-                let m = try await loadEnglish(chunkMs: chunkMs)
-                await m.reset()
+                liveVoices = [.english(try await loadEnglish(chunkMs: chunkMs))]
             } else {
-                let m = try await loadMultilingual(language: language, chunkMs: chunkMs)
-                await m.reset()
+                liveVoices = [.multilingual(try await loadMultilingual(language: language, chunkMs: chunkMs))]
             }
-            liveModelId = modelId
         } catch {
             await ModelMemoryManager.shared.endUse(modelId)
             throw error
         }
+        if voices > 1, let second = await makeSecondVoice(language: language, chunkMs: chunkMs) { liveVoices.append(second) }
+        for voice in liveVoices { await voice.reset() }
+        liveModelId = modelId
+        return liveVoices.count
     }
 
-    /// Añade audio de la grabación y devuelve el texto acumulado de la sesión.
-    func feed(_ buffer: AVAudioPCMBuffer) async throws -> String {
-        guard let liveModelId else { return "" }
+    private func makeSecondVoice(language: String, chunkMs: Int) async -> LiveManager? {
+        do {
+            if let shared {
+                let manager: StreamingNemotronMultilingualAsrManager
+                if case .multilingual(let current) = secondVoice {
+                    manager = current
+                } else {
+                    manager = StreamingNemotronMultilingualAsrManager()
+                    try await manager.loadFromShared(shared)
+                }
+                await manager.setLanguage(language == "auto" ? nil : language)
+                secondVoice = .multilingual(manager)
+            } else if currentEnglishManager != nil, let folder = currentVariantDir, secondVoice == nil {
+                let manager = StreamingNemotronAsrManager(requestedChunkSize: NemotronChunkSize(rawValue: chunkMs))
+                try await manager.loadModels(from: folder)
+                secondVoice = .english(manager)
+            }
+        } catch {
+            AppLogger.shared.logError(error, context: "Second live voice", category: .recording)
+        }
+        return secondVoice
+    }
+
+    /// Añade audio de una voz y devuelve lo que ha dicho desde el principio de la sesión.
+    func feed(_ buffer: AVAudioPCMBuffer, voice: Int = 0) async throws -> LiveVoice {
+        guard let liveModelId, liveVoices.indices.contains(voice) else { return LiveVoice() }
         await ModelMemoryManager.shared.notifyModelInUse(liveModelId)
-        if liveModelId == Self.englishId, let m = currentEnglishManager {
-            _ = try await m.process(audioBuffer: buffer)
-            return await m.getPartialTranscript()
-        } else if let m = currentMultilingualManager {
-            _ = try await m.process(audioBuffer: buffer)
-            return await m.getPartialTranscript()
-        }
-        return ""
+        let manager = liveVoices[voice]
+        try await manager.process(buffer)
+        return await manager.partial
     }
 
-    /// Cierra la sesión y devuelve el texto final (el modelo sigue en memoria hasta que lo libere el gestor).
-    func endLiveSession() async -> String {
-        guard let activeId = liveModelId else { return "" }
+    /// Cierra la sesión y devuelve el texto final de cada voz (el modelo sigue en memoria hasta que lo libere el gestor).
+    @discardableResult
+    func endLiveSession() async -> [LiveVoice] {
+        guard let activeId = liveModelId else { return [] }
         liveModelId = nil
-        let text: String
-        if activeId == Self.englishId, let m = currentEnglishManager {
-            let partial = await m.getPartialTranscript()
-            text = (try? await m.finish()) ?? partial
-            await m.reset()
-        } else if let m = currentMultilingualManager {
-            let partial = await m.getPartialTranscript()
-            text = (try? await m.finish()) ?? partial
-            await m.reset()
-        } else {
-            text = ""
+        var said: [LiveVoice] = []
+        for voice in liveVoices {
+            do {
+                said.append(try await voice.finish())
+            } catch {
+                AppLogger.shared.logError(error, context: "End of the live text", category: .recording)
+                said.append(await voice.partial)
+            }
+            await voice.reset()
         }
+        liveVoices = []
         await ModelMemoryManager.shared.endUse(activeId)
-        return text
+        return said
     }
 
     // MARK: - Transcripción
@@ -332,6 +420,12 @@ actor NemotronStreamingEngine {
     func cleanup() async {
         await currentMultilingualManager?.cleanup()
         await currentEnglishManager?.cleanup()
+        switch secondVoice {
+        case .multilingual(let manager): await manager.cleanup()
+        case .english(let manager): await manager.cleanup()
+        case nil: break
+        }
+        (shared, secondVoice, liveVoices) = (nil, nil, [])
         currentMultilingualManager = nil
         currentEnglishManager = nil
         currentModelId = nil

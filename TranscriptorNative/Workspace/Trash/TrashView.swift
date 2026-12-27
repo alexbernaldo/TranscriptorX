@@ -33,25 +33,25 @@ struct TrashView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
             Text(TXL.t("trash.title", "Eliminados recientemente"))
                 .txStyle(TX.Typography.documentTitle)
                 .foregroundStyle(TX.Colors.textPrimary)
-            HStack(spacing: 4) {
+            HStack(spacing: TX.Space.s4) {
                 Text(TXL.f("trash.retention", "Se eliminan definitivamente a los %d días.", retention))
                     .font(TX.Typography.ui)
                     .foregroundStyle(TX.Colors.textSecondary)
-                Button(TXL.t("trash.changeRetention", "Cambiar en Ajustes › Comportamiento")) {
+                Button(TXL.t("trash.changeRetention", "Cambiar en Ajustes › General")) {
                     SettingsNavigator.open(.behavior)
                 }
                 .buttonStyle(TXBorderlessButtonStyle())
             }
             if selection.count > 1 {
-                HStack(spacing: 8) {
+                HStack(spacing: TX.Space.s8) {
                     Button(TXL.f("trash.restoreMany", "Restaurar %d", selection.count)) { restore(Array(selection)) }
                         .buttonStyle(TXSecondaryButtonStyle())
                 }
-                .padding(.top, 4)
+                .padding(.top, TX.Space.s4)
             }
         }
     }
@@ -136,14 +136,14 @@ private struct TrashRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: TX.Space.s8) {
             Image(systemName: "doc.text").font(TX.Typography.ui).foregroundStyle(TX.Colors.textSecondary).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: TX.Space.s4) {
                 Text(item.title)
                     .font(TX.Typography.uiMedium)
                     .foregroundStyle(TX.Colors.textPrimary)
                     .lineLimit(1)
-                HStack(spacing: 6) {
+                HStack(spacing: TX.Space.s8) {
                     Text(TXL.f("trash.deletedOn", "Eliminada el %@", TXFormat.shortDate(item.deletedAt)))
                         .foregroundStyle(TX.Colors.textSecondary)
                     Text("·").foregroundStyle(TX.Colors.textTertiary)
@@ -158,7 +158,7 @@ private struct TrashRow: View {
                     .buttonStyle(TXSecondaryButtonStyle(size: .small))
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, TX.Space.s8)
         .frame(height: TX.Size.historyRow)
         .background(
             RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous)

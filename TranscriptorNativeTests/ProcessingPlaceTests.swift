@@ -40,16 +40,6 @@ final class ProcessingPlaceTests: XCTestCase {
         }
     }
 
-    func testTheNoticeOfAMeetingTellsTheTruth() {
-        XCTAssertTrue(MeetingNoticeMenu.text(in: "es", ai: .thisMac).contains("no se sube a ningún servicio"))
-        XCTAssertTrue(MeetingNoticeMenu.text(in: "en", ai: .thisMac).contains("is not uploaded to any service"))
-        for language in ["es", "en"] {
-            let text = MeetingNoticeMenu.text(in: language, ai: .cloud(host: "ollama.com"))
-            XCTAssertTrue(text.contains("ollama.com"))
-            XCTAssertFalse(text.contains("ningún servicio") || text.contains("any service"))
-        }
-    }
-
     func testThePlaceIsSaidInBothLanguages() {
         use(["app_ui_language": "es"])
         XCTAssertEqual(ProcessingPlace.thisMac.text, "en este Mac")

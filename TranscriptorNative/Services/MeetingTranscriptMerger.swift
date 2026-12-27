@@ -4,10 +4,18 @@ import Foundation
 enum MeetingTranscriptMerger {
     struct Merged {
         let segments: [TranscriptionSegment]
-        /// Number of the person at the microphone; nil when they said nothing.
+        /// Number of the person at the microphone; nil when they said nothing or several share it, since then nobody knows who the user is.
         let me: Int?
         /// Number of the rest when nobody told them apart.
         let others: Int?
+
+        /// By number of speaker.
+        var names: [String: String] {
+            var names: [String: String] = [:]
+            if let me { names["\(me)"] = TXL.t("speakers.me", "Yo") }
+            if let others { names["\(others)"] = TXL.t("speakers.others", "Los demás") }
+            return names
+        }
     }
 
     /// With this share of its words in the other track, a whole segment is an echo.
@@ -16,7 +24,7 @@ enum MeetingTranscriptMerger {
     private static let shortestEcho = 3
 
     private enum Voice: Hashable {
-        case me
+        case own(Int?)
         case other(Int?)
     }
 
@@ -36,12 +44,17 @@ enum MeetingTranscriptMerger {
     }
 
     /// Everything in order of start, with the speakers numbered as they appear.
+    /// - Parameter people: how many speak at both sides, when the user says it
     static func merge(
-        microphone: [TranscriptionSegment], system: [TranscriptionSegment], echoDelay: TimeInterval = 0.5
+        microphone: [TranscriptionSegment], system: [TranscriptionSegment], echoDelay: TimeInterval = 0.5, people: Int? = nil
     ) -> Merged {
-        let areToldApart = system.contains { $0.speaker != nil }
-        let own = removingEcho(from: microphone, of: system, echoDelay: echoDelay).map { (segment: $0, voice: Voice.me as Voice?) }
-        let others = system.map { segment in
+        var tracks = [removingEcho(from: microphone, of: system, echoDelay: echoDelay), system]
+        if let people { tracks = keeping(people, of: tracks) }
+        let isShared = voices(in: tracks[0]).count > 1, areToldApart = !voices(in: tracks[1]).isEmpty
+        let own = tracks[0].map { segment in
+            (segment: segment, voice: isShared ? segment.speaker.map { Voice.own($0) } : Voice.own(nil))
+        }
+        let others = tracks[1].map { segment in
             // Someone that the speaker detection could not place stays without a name.
             (segment: segment, voice: areToldApart && segment.speaker == nil ? nil : Voice.other(segment.speaker))
         }
@@ -59,7 +72,32 @@ enum MeetingTranscriptMerger {
             }
             return segment
         }
-        return Merged(segments: segments, me: numbers[.me], others: numbers[.other(nil)])
+        return Merged(segments: segments, me: numbers[.own(nil)], others: numbers[.other(nil)])
+    }
+
+    /// The people that were told apart in a track.
+    static func voices(in track: [TranscriptionSegment]) -> Set<Int> { Set(track.compactMap(\.speaker)) }
+
+    /// Leaves the ones who speak the most, with at least one at each side. The rest is of who speaks beside.
+    private static func keeping(_ people: Int, of tracks: [[TranscriptionSegment]]) -> [[TranscriptionSegment]] {
+        let found = tracks.enumerated().flatMap { index, track in
+            voices(in: track).sorted().map { speaker in
+                (track: index, speaker: speaker, seconds: track.filter { $0.speaker == speaker }.reduce(0) { $0 + $1.endTime - $1.startTime })
+            }
+        }.sorted { $0.seconds > $1.seconds }
+        var kept = tracks.indices.map { index in Set(found.first { $0.track == index }.map { [$0.speaker] } ?? []) }
+        let places = max(0, people - tracks.filter { !$0.isEmpty }.count)
+        for voice in found.filter({ !kept[$0.track].contains($0.speaker) }).prefix(places) { kept[voice.track].insert(voice.speaker) }
+        return zip(tracks, kept).map { track, kept in
+            let known = track.filter { $0.speaker.map(kept.contains) ?? false }
+            return track.map { segment in
+                func distance(_ other: TranscriptionSegment) -> TimeInterval { max(other.startTime - segment.endTime, segment.startTime - other.endTime) }
+                guard segment.speaker.map(kept.contains) != true, let near = known.min(by: { distance($0) < distance($1) }) else { return segment }
+                var segment = segment
+                segment.speaker = near.speaker
+                return segment
+            }
+        }
     }
 
     /// Drops what the microphone picked up from the loudspeakers: whole segments, or the words before and after

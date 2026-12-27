@@ -67,7 +67,7 @@ struct DictationOverlay: View {
                             .foregroundStyle(TX.Colors.textTertiary)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, TX.Space.s4)
                 },
                 right: { CancelButton() }
             )
@@ -87,7 +87,7 @@ struct DictationOverlay: View {
     // MARK: Words that the user has fixed
 
     private func suggestion(_ terms: [String]) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: TX.Space.s8) {
             Text(VocabularySuggestions.question(terms))
                 .font(TX.Typography.secondaryMedium)
                 .foregroundStyle(TX.Colors.textPrimary)
@@ -104,18 +104,18 @@ struct DictationOverlay: View {
                 .foregroundStyle(TX.Colors.textSecondary)
                 .fixedSize()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, TX.Space.s16)
     }
 
     /// Equal side columns keep the centre item centred, as Handy's grid does.
     private func threeZones<L: View, C: View, R: View>(@ViewBuilder left: () -> L, @ViewBuilder centre: () -> C,
                                                        @ViewBuilder right: () -> R) -> some View {
         HStack(spacing: 0) {
-            left().frame(minWidth: 22, maxWidth: .infinity, alignment: .leading).padding(.leading, 5)
+            left().frame(minWidth: 22, maxWidth: .infinity, alignment: .leading).padding(.leading, TX.Space.s4)
             centre().layoutPriority(1)
             right().frame(minWidth: 22, maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, TX.Space.s8)
     }
 
     private func label(_ text: String) -> some View {
@@ -124,7 +124,7 @@ struct DictationOverlay: View {
             .foregroundStyle(TX.Colors.textSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, TX.Space.s8)
     }
 
     private func symbol(_ name: String, _ color: Color) -> some View {
@@ -136,7 +136,7 @@ struct DictationOverlay: View {
     // MARK: Messages (permissions, errors)
 
     private var message: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: TX.Space.s8) {
             switch dictation.phase {
             case .noAccessibility: symbol("exclamationmark.triangle.fill", TX.Colors.warning)
             default: symbol("xmark.octagon.fill", TX.Colors.error)
@@ -152,7 +152,7 @@ struct DictationOverlay: View {
                     .foregroundStyle(TX.Colors.textPrimary)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, TX.Space.s16)
         .fixedSize()
     }
 
@@ -215,7 +215,7 @@ private struct VoiceBars: View {
         // Once there is voice, the level moves them: the clock is only for the wait.
         TimelineView(.animation(paused: live || reduceMotion)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 3) {
+            HStack(spacing: TX.Space.s4) {
                 ForEach(0..<9, id: \.self) { i in
                     Capsule()
                         .fill(live ? TX.Colors.accentFill : TX.Colors.textSecondary.opacity(0.5))
@@ -223,10 +223,10 @@ private struct VoiceBars: View {
                 }
             }
             .frame(height: 18)
-            .padding(.trailing, 8)
+            .padding(.trailing, TX.Space.s8)
         }
         .onReceive(SystemAudioRecorder.shared.meter.level) { newValue in
-            let target = Double(newValue)
+            let target = Double(min(1, AudioLevel.rms(of: newValue) * 3))
             for i in smoothed.indices {
                 smoothed[i] = smoothed[i] * 0.7 + target * Self.profile[i] * 0.3
             }

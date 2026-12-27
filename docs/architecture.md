@@ -72,7 +72,7 @@ flowchart TD
 |---|---|
 | App | Swift, SwiftUI, AppKit, Combine |
 | Speech recognition | Parakeet, Cohere Transcribe and Nemotron on Core ML with FluidAudio, whisper.cpp, Silero VAD |
-| Speakers | FluidAudio (pyannote community-1, WeSpeaker, VBx) on Core ML |
+| Speakers | FluidAudio on Core ML: Nemotron 3 Diarization for up to eight people, and pyannote community-1, WeSpeaker and VBx for more and to compare voices |
 | Audio | FFmpeg, DeepFilterNet, Demucs, AVFoundation, ScreenCaptureKit, CoreAudio |
 | Local AI | Apple Foundation Models, Apple Translation, Ollama, LM Studio, EmbeddingGemma 2 |
 | Storage | SQLite (WAL, FTS5) |

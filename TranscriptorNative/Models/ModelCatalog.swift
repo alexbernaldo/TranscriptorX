@@ -384,6 +384,13 @@ enum SimpleModels {
     static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
     static var all: [ModelDescriptor] { ids.compactMap(ModelCatalog.descriptor(id:)) }
 
+    /// What is used when nobody says a model: the chosen one, or the first of the three.
+    static func id(for asked: String, chosen: ModelAssignment) -> String {
+        guard case .automatic = ModelAssignment(storage: asked) else { return asked }
+        if case .model(let id) = chosen { return id }
+        return ids[0]
+    }
+
     /// The name that its authors gave it.
     static func originalName(of id: String) -> String {
         switch id {

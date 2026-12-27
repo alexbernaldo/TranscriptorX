@@ -48,6 +48,8 @@ final class PlaybackController: ObservableObject {
     private var timeObserver: Any?
     private var endObserver: Any?
     private(set) var documentId: UUID?
+    /// Where to stop, when only a piece is played.
+    private var endOfPiece: TimeInterval?
 
     var hasMedia: Bool { mediaURL != nil }
 
@@ -72,6 +74,7 @@ final class PlaybackController: ObservableObject {
             Task { @MainActor in
                 guard let self, seconds.isFinite else { return }
                 self.currentTime = seconds
+                if let end = self.endOfPiece, seconds >= end, seconds < end + 1 { self.pause() }
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
@@ -107,18 +110,28 @@ final class PlaybackController: ObservableObject {
 
     func play() {
         guard let player else { return }
+        endOfPiece = nil
         if duration > 0, currentTime >= duration - 0.05 { seek(to: 0) }
         player.playImmediately(atRate: rate)
         isPlaying = true
     }
 
+    /// Plays from one moment to another and stops.
+    func play(_ piece: Range<TimeInterval>) {
+        seek(to: piece.lowerBound)
+        play()
+        endOfPiece = piece.upperBound
+    }
+
     func pause() {
+        endOfPiece = nil
         player?.pause()
         isPlaying = false
     }
 
     /// Moves without changing the play/pause state (spec 7.3).
     func seek(to time: TimeInterval) {
+        endOfPiece = nil
         let t = min(max(0, time), max(duration, 0))
         currentTime = t
         player?.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)

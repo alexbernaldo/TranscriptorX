@@ -10,6 +10,10 @@ final class AIController: ObservableObject {
 
     enum AITask: String { case title, summary, tags, notes }
 
+    /// «Resumir siempre al terminar». Off until the user turns it on.
+    nonisolated static let summarisesAlwaysKey = "ai.summary.always"
+    static var summarisesAlways: Bool { UserDefaults.standard.bool(forKey: summarisesAlwaysKey) }
+
     enum Availability: Equatable {
         case checking
         case available
@@ -195,6 +199,34 @@ final class AIController: ObservableObject {
                 }
             }
         }
+    }
+
+    /// The summary of a document that has just been transcribed. What goes wrong is only told in its tab, where it can be asked for again.
+    func summarise(newDocument document: Transcription) async {
+        let id = document.id, provider = self.provider, model = selectedModel
+        guard !document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              provider != .appleFoundation || AppleFoundationClient.knows(document.language) else { return }
+        let key = "\(id)-\(AITask.summary.rawValue)"
+        running[id] = .summary
+        let task = Task {
+            defer {
+                if running[id] == .summary { running[id] = nil }
+                tasks[key] = nil
+            }
+            do {
+                guard let client = await AISummaryService.shared.client(for: provider, model: model) else {
+                    failures[id, default: [:]][.summary] = TXL.f("ai.failed.unavailable", "%@ no está disponible", Self.name(provider))
+                    return
+                }
+                let summary = try await AISummaryService.shared.generate(.longSummary, transcript: document.text, using: client)
+                try Task.checkCancellation()
+                DocumentSessions.shared.session(for: id)?.editor.storeAIResult(summary: summary)
+            } catch {
+                if !Task.isCancelled { failures[id, default: [:]][.summary] = error.localizedDescription }
+            }
+        }
+        tasks[key] = task
+        await task.value
     }
 
     func takeNotes(_ template: NotesTemplate, editor: DocumentEditor) {

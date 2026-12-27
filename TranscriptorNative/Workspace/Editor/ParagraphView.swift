@@ -86,7 +86,7 @@ struct ParagraphList: View {
                 ParagraphRow(editor: editor, model: model(of: paragraph), onLine: onLine)
                     .equatable()
                     .id(paragraph.id)
-                    .padding(.top, paragraph.showsSpeaker ? TX.Space.s20 : TX.Space.s16)
+                    .padding(.top, paragraph.showsSpeaker ? TX.Space.s24 : TX.Space.s16)
             }
         }
     }
@@ -99,6 +99,7 @@ struct ParagraphList: View {
             matches: editor.matchesBySegment.isEmpty ? [:] : editor.matchesBySegment.filter { paragraph.position(of: $0.key) != nil },
             currentMatch: editor.currentMatch.flatMap { paragraph.position(of: $0.segmentId) == nil ? nil : $0 },
             selected: editor.showsSelection ? paragraph.segments.indices.filter { editor.selection.contains(paragraph.segments[$0].id) } : [],
+            underlined: editor.underlined.flatMap { paragraph.position(of: $0) == nil ? nil : $0 },
             marksDoubtful: marksDoubtful,
             target: target.flatMap { paragraph.position(of: $0.segment) == nil ? nil : $0 })
     }
@@ -115,6 +116,7 @@ struct ParagraphRow: View, Equatable {
         let matches: [UUID: [EditorOperations.Match]]
         let currentMatch: EditorOperations.Match?
         let selected: [Int]
+        let underlined: UUID?
         let marksDoubtful: Bool
         let target: LineTarget?
     }
@@ -131,7 +133,7 @@ struct ParagraphRow: View, Equatable {
     private var paragraph: TextParagraph { model.paragraph }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: TX.Space.s4) {
             if let speaker = paragraph.speaker, paragraph.showsSpeaker { SpeakerLabel(editor: editor, speaker: speaker) }
             switch model.display {
             case .original: original
@@ -238,6 +240,9 @@ private struct ParagraphText: View {
                 paragraph.range(NSRange(location: 0, length: paragraph.segments[position].text.utf16.count), at: position)
             }
         }
+        highlights.underlined = model.underlined.flatMap(paragraph.position).map { position in
+            paragraph.range(NSRange(location: 0, length: paragraph.segments[position].text.utf16.count), at: position)
+        }
         for (position, segment) in paragraph.segments.enumerated() {
             let matches = model.matches[segment.id] ?? []
             highlights.matches += matches.map { paragraph.range(NSRange($0.range, in: segment.text), at: position) }
@@ -286,8 +291,8 @@ private struct SegmentEditBox: View {
             initialCaret: caret)
             .id(segment.id)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-            .padding(.horizontal, 12)
+            .padding(.vertical, TX.Space.s8)
+            .padding(.horizontal, TX.Space.s16)
             .background(EditingOutline())
     }
 }
@@ -303,6 +308,7 @@ struct EditingOutline: View {
 
 /// «Formato»: times, paragraphs and size of the text.
 struct FormatMenu: View {
+    @ObservedObject var editor: DocumentEditor
     var isIcon = false
     @AppStorage(DocumentFormat.timesKey) private var showsTimes = true
     @AppStorage(DocumentFormat.splitKey) private var isSplit = false
@@ -311,16 +317,23 @@ struct FormatMenu: View {
 
     var body: some View {
         Menu {
+            if let style = editor.document.transcriptStyle {
+                Picker(TXL.t("settings.style", "Estilo del texto"), selection: Binding(get: { style }, set: { editor.showStyle($0) })) {
+                    Text(TXL.t("format.clean", "Limpio, sin «eh» ni «mmm»")).tag(TranscriptStyle.clean)
+                    Text(TXL.t("format.literal", "Literal, palabra por palabra")).tag(TranscriptStyle.literal)
+                }
+                .pickerStyle(.inline)
+                .disabled(editor.alternateUnavailableReason != nil || editor.isTranscribingAlternate || editor.isEditing)
+                if let reason = editor.alternateUnavailableReason { Text(reason) }
+                Divider()
+            }
             Toggle(TXL.t("format.times", "Marcas de tiempo"), isOn: $showsTimes)
             Toggle(TXL.t("format.split", "Separar en párrafos"), isOn: $isSplit)
                 .disabled(showsTimes)
             Toggle(TXL.t("settings.text.doubtful", "Subrayar las palabras dudosas"), isOn: $marksDoubtful)
             Divider()
             Picker(TXL.t("format.size", "Tamaño del texto"), selection: $size) {
-                Text(TXL.t("size.small", "Pequeño")).tag(TX.TranscriptSize.small.rawValue)
-                Text(TXL.t("size.normal", "Normal")).tag(TX.TranscriptSize.normal.rawValue)
-                Text(TXL.t("size.large", "Grande")).tag(TX.TranscriptSize.large.rawValue)
-                Text(TXL.t("size.extraLarge", "Muy grande")).tag(TX.TranscriptSize.extraLarge.rawValue)
+                ForEach(TX.TranscriptSize.allCases) { Text($0.title).tag($0.rawValue) }
             }
             .pickerStyle(.inline)
         } label: {
@@ -331,6 +344,6 @@ struct FormatMenu: View {
             }
         }
         .fixedSize()
-        .help(TXL.t("format.help", "Marcas de tiempo, párrafos y tamaño del texto"))
+        .help(TXL.t("format.help", "Texto limpio o literal, marcas de tiempo, párrafos y tamaño"))
     }
 }

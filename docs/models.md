@@ -29,17 +29,17 @@ Measured with the app on an M4 Pro with 24 GB: 350 sentences of Spanish FLEURS r
 
 How long a model stays in memory can be chosen too, and a model at work is never unloaded.
 
-Speaker models (FluidAudio Core ML, CC-BY-4.0) download the first time you identify speakers.
+Speaker models (FluidAudio Core ML, CC-BY-4.0 and OpenMDW 1.1) download the first time you identify speakers.
 
 ## Who said what, measured
 
-Speaker identification uses [FluidAudio](https://github.com/FluidInference/FluidAudio)'s offline pipeline (pyannote community-1 segmentation, WeSpeaker embeddings, VBx clustering) on Core ML, then assigns a speaker to every word.
+Speaker identification uses [FluidAudio](https://github.com/FluidInference/FluidAudio) on Core ML, then assigns a speaker to every word. Nemotron 3 Diarization (203 MB, OpenMDW 1.1) separates up to eight people. If you say that more people speak, the offline pipeline does it (pyannote community-1 segmentation, WeSpeaker embeddings, VBx clustering). The [measurements of both](models-eval-results.md) are in the evaluation results.
 
-It was validated on a real 92-minute Zoom meeting with eight people, scored against Zoom's own per-participant transcript. A reproducible harness in [`Tools/DiarizationBench`](../Tools/DiarizationBench) runs FluidAudio and [speakrs](https://github.com/avencera/speakrs) on the same audio:
+The offline pipeline was validated on a real 92-minute Zoom meeting with eight people, scored against Zoom's own per-participant transcript. A reproducible harness in [`Tools/DiarizationBench`](../Tools/DiarizationBench) runs FluidAudio and [speakrs](https://github.com/avencera/speakrs) on the same audio:
 
 | Engine | Speakers found | Speaker confusion | Time for 92 min | Peak memory |
 |---|---:|---:|---:|---:|
-| **FluidAudio (shipping)** | 8 of 8 | 0.1% | 18 s | 1.0 GB |
+| **FluidAudio, offline pipeline** | 8 of 8 | 0.1% | 18 s | 1.0 GB |
 | FluidAudio, high precision | 8 of 8 | 0.1% | 34 s | 1.2 GB |
 | speakrs Core ML | 8 of 8 | 0.1% | 15 s | 3.2 GB |
 

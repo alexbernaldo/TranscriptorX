@@ -5,8 +5,8 @@
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Transcriptor X needs to capture the audio of your apps to transcribe it.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Transcriptor X uses your calendar to name your meeting recordings after the current event.</string>
+	<string>Transcriptor X reads the title and the guests of the current event to name your recording and its voices.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Transcriptor X uses your calendar to name your meeting recordings after the current event.</string>
+	<string>Transcriptor X reads the title and the guests of the current event to name your recording and its voices.</string>
 </dict>
 </plist>

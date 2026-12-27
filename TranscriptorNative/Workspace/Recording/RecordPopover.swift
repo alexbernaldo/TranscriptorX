@@ -1,5 +1,6 @@
-import SwiftUI
 import AVFoundation
+import Combine
+import SwiftUI
 
 /// Popover «Grabar» (340 pt, spec 6.7). Sources are exclusive: the recorder captures the
 /// microphone or the system audio, one at a time (spec 12.1 #4 validated against the code).
@@ -9,64 +10,30 @@ struct RecordPopover: View {
     @StateObject private var preview = MicLevelPreview()
     @AppStorage("liveCaptionEnabled") private var captionsEnabled = false
 
+    @State private var apps: [SystemAudioRecorder.SoundSource] = []
+    @State private var icons: [String: NSImage] = [:]
+
     private var source: SystemAudioRecorder.AudioSource { recorder.selectedSource }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.t("record.popover.title", "Grabar"))
                 .txStyle(TX.Typography.sectionTitle)
                 .foregroundStyle(TX.Colors.textPrimary)
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: TX.Space.s8) {
+                sourceRow(.meeting)
                 sourceRow(.microphone)
                 sourceRow(.system)
-                sourceRow(.meeting)
             }
 
             TXSeparator()
 
-            HStack(spacing: 8) {
-                Text(TXL.t("record.popover.transcribeWith", "Transcribir con"))
-                    .font(TX.Typography.ui)
-                    .foregroundStyle(TX.Colors.textSecondary)
-                Picker("", selection: $recording.presetId) {
-                    Text(TXL.t("preset.defaults", "Valores por defecto")).tag("")
-                    ForEach(QuickSettingsModel.presetIds, id: \.self) { id in
-                        let title = QuickSettingsModel.presetTitle(id) ?? id
-                        let model = QuickSettingsModel.presetModelName(id)
-                        let label = model != nil ? "\(title) → \(model!)" : title
-                        Text(label).tag(id)
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityLabel(TXL.t("record.popover.preset", "Preset de la transcripción"))
+            VStack(alignment: .leading, spacing: TX.Space.s8) {
+                option(TXL.t("preset.a11y", "Perfil")) { profilePicker }.help(summary)
+                option(TXL.t("record.popover.people", "Personas")) { SpeakerCountPicker(count: $recording.speakerCount) }
+                captions
             }
-            Text(summary)
-                .font(TX.Typography.meta)
-                .foregroundStyle(TX.Colors.textSecondary)
-                .lineLimit(1)
-
-            let s = QuickSettingsModel.settings(forPreset: recording.presetId)
-            let captionsAvailable = SpokenLanguages.base(s.language).map(ModelCatalog.languagesNemotronMultilingual.contains) ?? true
-
-            Toggle(TXL.t("record.popover.captions", "Subtítulos en pantalla"), isOn: $captionsEnabled)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(TX.Typography.ui)
-                .disabled(!captionsAvailable)
-                .help(!captionsAvailable ? TXL.t("record.captions.unavailable", "No disponible en este idioma") : "")
-
-            if !captionsAvailable {
-                Text(TXL.t("record.captions.unavailable", "No disponible en este idioma"))
-                    .font(TX.Typography.secondary)
-                    .foregroundStyle(TX.Colors.textSecondary)
-            }
-
-            ProcessingLine(work: .recording)
-
-            // On its own line: next to the button, Spanish does not fit in 340 points.
-            if source == .meeting { MeetingNoticeMenu() }
 
             HStack {
                 Spacer()
@@ -77,11 +44,79 @@ struct RecordPopover: View {
                     .disabled(recording.permissionState(for: source) == .denied || recording.isActive)
             }
         }
-        .padding(16)
+        .padding(TX.Space.s16)
         .frame(width: 340)
-        .onAppear { updatePreview() }
-        .onDisappear { preview.stop() }
+        .onAppear {
+            recorder.refreshPermissionStatusPassively()
+            updatePreview()
+        }
+        // The recording takes the microphone as it is, already open.
+        .onDisappear { if !recording.isActive { preview.stop() } }
         .txOnChange(of: recorder.selectedSource) { _ in updatePreview() }
+        .txOnChange(of: recorder.selectedMicrophone) { _ in updatePreview() }
+    }
+
+    private func option(_ title: String, @ViewBuilder control: () -> some View) -> some View {
+        HStack(spacing: TX.Space.s8) {
+            Text(title).font(TX.Typography.ui).foregroundStyle(TX.Colors.textPrimary).accessibilityHidden(true)
+            Spacer(minLength: 0)
+            control()
+        }
+        .frame(minHeight: TX.Size.minHit)
+    }
+
+    private var profilePicker: some View {
+        Picker("", selection: $recording.presetId) {
+            Text(TXL.t("preset.none", "Ninguno")).tag("")
+            ForEach(QuickSettingsModel.presetIds, id: \.self) { id in
+                Text([QuickSettingsModel.presetTitle(id) ?? id, QuickSettingsModel.presetModelName(id)].compactMap { $0 }.joined(separator: " · ")).tag(id)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
+        .accessibilityLabel(TXL.t("record.popover.preset", "Perfil de la transcripción"))
+    }
+
+    private var captions: some View {
+        let language = QuickSettingsModel.settings(forPreset: recording.presetId).language
+        let isAvailable = SpokenLanguages.base(language).map(ModelCatalog.languagesNemotronMultilingual.contains) ?? true
+        return option(TXL.t("record.popover.captions", "Subtítulos en pantalla")) {
+            Toggle("", isOn: $captionsEnabled).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                .disabled(!isAvailable)
+                .accessibilityLabel(TXL.t("record.popover.captions", "Subtítulos en pantalla"))
+        }
+        .help(isAvailable ? "" : TXL.t("record.captions.unavailable", "No disponible en este idioma"))
+    }
+
+    /// The sound of the whole Mac or of one app: the notices of the others stay out of the recording.
+    private var soundPicker: some View {
+        Picker("", selection: $recorder.soundSource) {
+            Label(TXL.t("record.source.system.detail", "Todo el sonido del Mac"), systemImage: "speaker.wave.2")
+                .tag(SystemAudioRecorder.SoundSource?.none)
+            Divider()
+            ForEach(apps) { app in
+                Label { Text(app.name) } icon: { if let icon = icons[app.id] { Image(nsImage: icon) } }
+                    .tag(Optional(app))
+            }
+        }
+        .labelStyle(.titleAndIcon)
+        .labelsHidden()
+        .controlSize(.small)
+        .help(TXL.t("record.app.help", "Con una sola app, los avisos y la música de las demás no se graban"))
+        .accessibilityLabel(TXL.t("record.app.a11y", "Qué sonido del Mac se graba"))
+        // The apps can be opened and closed with the menu on the screen.
+        .task {
+            while !Task.isCancelled {
+                let open = await SystemAudioRecorder.SoundSource.open(keeping: recorder.soundSource)
+                if open != apps {
+                    for app in open where icons[app.id] == nil { icons[app.id] = app.icon }
+                    apps = open
+                }
+                if let chosen = recorder.soundSource, !open.contains(chosen) { recorder.soundSource = nil }
+                await recorder.prepareSystemSound()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 
     private var summary: String {
@@ -91,9 +126,9 @@ struct RecordPopover: View {
     }
 
     private func updatePreview() {
-        if (source == .microphone || source == .meeting), recording.permissionState(for: .microphone) == .granted,
-           recorder.selectedMicrophone?.isDefault ?? true {
-            preview.start()
+        guard !recording.isActive, !recorder.isRecording else { return }
+        if source != .system, recording.permissionState(for: .microphone) == .granted {
+            preview.start(recorder.microphoneToOpen)
         } else {
             preview.stop()
         }
@@ -107,16 +142,13 @@ struct RecordPopover: View {
         }
     }
 
-    @ViewBuilder
-    private var micPicker: some View {
-        if !recorder.availableMicrophones.isEmpty {
-            Picker("", selection: Binding(get: { recorder.selectedMicrophone?.id ?? 0 },
-                                          set: { id in recorder.selectedMicrophone = recorder.availableMicrophones.first { $0.id == id }; updatePreview() })) {
-                ForEach(recorder.availableMicrophones) { mic in Text(mic.name).tag(mic.id) }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .accessibilityLabel(TXL.t("record.mic.device", "Dispositivo de entrada"))
+    @ViewBuilder private var micPicker: some View {
+        MicrophonePicker().controlSize(.small)
+        if recorder.selectedMicrophone?.isOff == true {
+            Text(TXL.t("recording.mic.lid.help", "Con la tapa cerrada, el micrófono del Mac está apagado. Ábrela o elige otro."))
+                .font(TX.Typography.secondary)
+                .foregroundStyle(TX.Colors.warning)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -131,7 +163,7 @@ struct RecordPopover: View {
             Button {
                 recorder.selectedSource = kind
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: TX.Space.s8) {
                     Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                         .font(TX.Typography.icon)
                         .foregroundStyle(selected ? TX.Colors.textPrimary : TX.Colors.textSecondary)
@@ -141,7 +173,7 @@ struct RecordPopover: View {
                         .foregroundStyle(TX.Colors.textPrimary)
                     Spacer()
                     if selected, permission == .granted, (kind == .microphone || kind == .meeting), preview.isRunning {
-                        LevelFragments(level: preview.level, height: 14)
+                        RecordingLevel(level: preview.level, height: 14)
                     }
                 }
                 .frame(minHeight: TX.Size.minHit)
@@ -151,28 +183,23 @@ struct RecordPopover: View {
             .accessibilityLabel(title)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
 
-            if selected { details(kind, permission: permission).padding(.leading, 24) }
+            if selected { details(kind, permission: permission).padding(.leading, TX.Space.s24) }
         }
         .accessibilityElement(children: .contain)
     }
 
     /// What the chosen source records, or the permission it needs.
     private func details(_ kind: SystemAudioRecorder.AudioSource, permission: RecordingController.PermissionState) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
             switch permission {
             case .granted:
                 if kind == .microphone {
                     micPicker
                 } else if kind == .meeting {
-                    Text(TXL.t("record.source.meeting.detail", "Tu voz y la de los demás en un solo archivo. Funciona también sin auriculares."))
-                        .font(TX.Typography.secondary)
-                        .foregroundStyle(TX.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    soundPicker
                     micPicker
                 } else {
-                    Text(TXL.t("record.source.system.detail", "Todo el sonido del Mac"))
-                        .font(TX.Typography.secondary)
-                        .foregroundStyle(TX.Colors.textSecondary)
+                    soundPicker
                 }
             case .notDetermined:
                 if kind == .meeting {
@@ -225,43 +252,69 @@ struct RecordPopover: View {
     }
 }
 
-/// Level of the default input while the popover is open (only with permission already granted).
+/// The microphone of the recordings. The one of the system says which one it is now.
+struct MicrophonePicker: View {
+    @ObservedObject private var recorder = SystemAudioRecorder.shared
+
+    /// The one that hears when nobody has chosen another.
+    private var followed: String? { SystemAudioRecorder.microphone(chosen: nil, among: recorder.availableMicrophones)?.name }
+
+    var body: some View {
+        let microphones = recorder.availableMicrophones
+        Picker("", selection: Binding(
+            get: { microphones.first { $0.uid == recorder.chosenMicrophone }?.uid ?? "" },
+            set: { recorder.choose(microphone: $0.nonEmpty) })) {
+            Text([TXL.t("settings.dictation.microphone.default", "El del sistema"), followed].compactMap { $0 }.joined(separator: " · ")).tag("")
+            Divider()
+            ForEach(microphones, id: \.uid) { microphone in
+                Text(microphone.isOff ? TXL.f("recording.mic.lid.name", "%@ · tapa cerrada", microphone.name) : microphone.name).tag(microphone.uid)
+            }
+        }
+        .labelsHidden()
+        .accessibilityLabel(TXL.t("record.mic.device", "Dispositivo de entrada"))
+    }
+}
+
+/// Level of the chosen microphone while the popover is open (only with permission already granted).
 @MainActor
 final class MicLevelPreview: ObservableObject {
-    @Published private(set) var level: Float = 0
+    /// Not published: it changes many times a second, and only its bars have to be drawn.
+    let level = CurrentValueSubject<Float, Never>(0)
     @Published private(set) var isRunning = false
-    private var engine: AVAudioEngine?
+    private let microphone = SystemAudioRecorder.shared.microphone
+    private var opening: Task<Void, Never>?
+    private var owner: Int?
 
-    func start() {
-        guard engine == nil else { return }
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0 else { return }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let data = buffer.floatChannelData?[0] else { return }
-            var sum: Float = 0
-            let n = Int(buffer.frameLength)
-            for i in 0..<n { sum += data[i] * data[i] }
-            let rms = sqrt(sum / Float(max(n, 1)))
-            let db = 20 * log10(max(rms, 0.000_01))
-            let normalized = max(0, min(1, (db + 55) / 50))
-            Task { @MainActor in self?.level = normalized }
-        }
-        do {
-            try engine.start()
-            self.engine = engine
-            isRunning = true
-        } catch {
-            input.removeTap(onBus: 0)
+    func start(_ device: AudioDeviceID?) {
+        run { [weak self, microphone, level] in
+            do {
+                self?.owner = try await microphone.start(.init(device: device, isPreview: true)) { sound in
+                    let new = AudioLevel.value(of: sound)
+                    DispatchQueue.main.async { level.send(new) }
+                }
+                self?.isRunning = true
+            } catch is CancellationError {
+            } catch {
+                AppLogger.shared.logError(error, context: "Level of the microphone", category: .recording)
+            }
         }
     }
 
     func stop() {
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
         isRunning = false
-        level = 0
+        run { [weak self, microphone] in
+            guard let owner = self?.owner else { return }
+            await microphone.stop(owner)
+            self?.owner = nil
+            self?.level.send(0)
+        }
+    }
+
+    /// One after another, so that a quick change does not leave the microphone open.
+    private func run(_ work: @escaping @MainActor () async -> Void) {
+        opening = Task { [opening] in
+            await opening?.value
+            await work()
+        }
     }
 }

@@ -78,7 +78,7 @@ struct SpokenLanguageList: View {
             TextField(TXL.t("language.search", "Buscar un idioma"), text: $search)
                 .txField()
                 .focused($isSearching)
-                .padding(TX.Space.s12)
+                .padding(TX.Space.s16)
             TXSeparator()
             if languages.isEmpty {
                 Text(TXL.t("language.search.empty", "Ningún idioma se llama así"))

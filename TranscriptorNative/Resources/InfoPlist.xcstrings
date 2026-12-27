@@ -41,13 +41,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Transcriptor X uses your calendar to name your meeting recordings after the current event."
+            "value": "Transcriptor X reads the title and the guests of the current event to name your recording and its voices."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Transcriptor X usa tu calendario para nombrar tus grabaciones de reunión con el evento en curso."
+            "value": "Transcriptor X lee el título y los invitados del evento en curso para dar nombre a la grabación y a sus voces."
           }
         }
       }
@@ -58,13 +58,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Transcriptor X uses your calendar to name your meeting recordings after the current event."
+            "value": "Transcriptor X reads the title and the guests of the current event to name your recording and its voices."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Transcriptor X usa tu calendario para nombrar tus grabaciones de reunión con el evento en curso."
+            "value": "Transcriptor X lee el título y los invitados del evento en curso para dar nombre a la grabación y a sus voces."
           }
         }
       }

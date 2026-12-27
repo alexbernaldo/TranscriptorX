@@ -64,6 +64,9 @@ La app incluye **Sparkle** 2, que comprueba e instala las actualizaciones.
   FluidInference. El inglés usa la **NVIDIA Open Model License**
   (`nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license`) y
   el multilingüe, la **OpenMDW 1.1** (`openmdw.ai/license/1-1`).
+- **Nemotron 3 Diarization** — modelo de NVIDIA que dice quién habla,
+  convertido a Core ML por FluidInference. La app lo descarga de Hugging Face la
+  primera vez que separa las voces. Licencia **OpenMDW 1.1** (`openmdw.ai/license/1-1`).
 - **EmbeddingGemma 2** — modelo de Google para buscar por significado, convertido
   a Core ML por FluidInference. La app lo descarga de Hugging Face si el usuario
   lo pide. Licencia **Apache 2.0**.

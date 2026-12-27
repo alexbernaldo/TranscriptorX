@@ -11,7 +11,7 @@ final class DocumentSession {
 }
 
 @MainActor
-final class DocumentSessions {
+final class DocumentSessions: ObservableObject {
     static let shared = DocumentSessions()
     private var sessions: [UUID: DocumentSession] = [:]
     private var order: [UUID] = []
@@ -36,6 +36,13 @@ final class DocumentSessions {
         return s
     }
 
+    /// The next time it is read again: its text is another one.
+    func close(_ id: UUID) {
+        sessions[id] = nil
+        order.removeAll { $0 == id }
+        objectWillChange.send()
+    }
+
     private func touch(_ id: UUID) {
         order.removeAll { $0 == id }
         order.append(id)
@@ -56,10 +63,11 @@ public enum TranslationDisplay: Equatable {
 
 struct DocumentView: View {
     let documentId: UUID
+    @ObservedObject private var sessions = DocumentSessions.shared
 
     var body: some View {
-        if let session = DocumentSessions.shared.session(for: documentId) {
-            DocumentContent(editor: session.editor)
+        if let session = sessions.session(for: documentId) {
+            DocumentContent(editor: session.editor).id(ObjectIdentifier(session))
         }
     }
 }
@@ -154,12 +162,18 @@ struct DocumentContent: View {
                                 })
                             if case .translated(let lang) = translationDisplay, !editor.hasSegments, let text = editor.document.fullTextTranslations?[lang] {
                                 TranslationReadingView(text: text, language: lang, style: transcriptSize.style)
+                            } else if editor.document.pendingSettings != nil, editor.document.text.isEmpty {
+                                TXEmptyState(title: TXL.t("kept.title", "Esta grabación no está transcrita")) {
+                                    Button(TXL.t("home.transcribe", "Transcribir")) { JobManager.shared.transcribe(kept: editor.document) }
+                                        .buttonStyle(TXPrimaryButtonStyle(size: .large))
+                                }
+                                .padding(.top, TX.Space.s64)
                             } else if !editor.hasSegments {
                                 PlainTextReadingView(text: editor.document.text, language: editor.document.language, style: transcriptSize.style)
                             } else if editor.visible.isEmpty {
                                 TXEmptyState(systemImage: "star", title: TXL.t("editor.noFavorites", "No hay segmentos favoritos"),
                                              message: TXL.t("editor.noFavorites.text", "Marca segmentos con ⌘D para verlos aquí."))
-                                    .padding(.top, 60)
+                                    .padding(.top, TX.Space.s64)
                             } else if !showsTimes {
                                 ParagraphList(editor: editor, isSplit: splitsParagraphs, style: transcriptSize.style,
                                               display: translationDisplay, target: lineTarget) { target, top in reach(target, top: top, proxy: proxy) }
@@ -216,7 +230,7 @@ struct DocumentContent: View {
                                 .font(TX.Typography.secondaryMedium)
                         }
                         .buttonStyle(PillButtonStyle())
-                        .padding(.bottom, TX.Space.s12)
+                        .padding(.bottom, TX.Space.s16)
                     }
                     .transition(.opacity)
                 }
@@ -400,7 +414,7 @@ private struct SegmentList: View {
                 SegmentRow(editor: editor, model: model(of: row, duration: duration), timesPopoverFor: $timesPopoverFor)
                     .equatable()
                     .id(row.id)
-                    .padding(.top, row.isFirst ? TX.Space.s16 : (row.startsTurn ? TX.Space.s20 : TX.Space.s12))
+                    .padding(.top, row.isFirst ? TX.Space.s16 : (row.startsTurn ? TX.Space.s24 : TX.Space.s8))
                     .background(GeometryReader { geo in
                         let frame = geo.frame(in: .named("docScroll"))
                         Color.clear
@@ -422,7 +436,7 @@ private struct SegmentList: View {
             isSelected: isSelected, hasFocus: isSelected && listFocused, isEditing: isEditing, isPlaying: playing.id == id,
             matches: (editor.matchesBySegment[id] ?? []).map(\.range), currentMatch: current?.segmentId == id ? current?.range : nil,
             saveFailed: editor.failedSaves.contains(id), isStartEstimated: editor.estimatedStarts.contains(id),
-            flashes: editor.flashTimestamp == id, showsTimes: timesPopoverFor == id)
+            flashes: editor.flashTimestamp == id, isUnderlined: editor.underlined == id, showsTimes: timesPopoverFor == id)
     }
 }
 
@@ -435,7 +449,7 @@ struct PillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(TX.Colors.textPrimary)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, TX.Space.s16)
             .frame(height: 28)
             .background(Capsule().fill(configuration.isPressed ? TX.Colors.bgPressed : .clear))
             .txFloatingSurface(in: Capsule())
@@ -451,7 +465,7 @@ struct DocumentHeader: View {
     var compactHeight = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
             if compactHeight {
                 // The title and the view options are in the bar.
                 Color.clear.frame(height: TX.Size.compactBar)
@@ -471,8 +485,11 @@ struct DocumentHeader: View {
                     .font(TX.Typography.meta)
                     .foregroundStyle(TX.Colors.textSecondary)
             }
+            MarkedMoments(editor: editor).padding(.top, TX.Space.s8)
             AnomalyCallout(editor: editor).padding(.top, TX.Space.s4)
+            SpokenNamesCallout(editor: editor).padding(.top, TX.Space.s4)
             VoiceCallout(editor: editor).padding(.top, TX.Space.s4)
+            SimilarPiecesCallout(editor: editor).padding(.top, TX.Space.s4)
         }
         .padding(.top, compactHeight ? 0 : TX.Space.s24)
         .padding(.bottom, TX.Space.s8)
@@ -548,9 +565,9 @@ struct DocumentViewOptions: View {
     var body: some View {
         HStack(spacing: TX.Space.s8) {
             if room == .menu {
-                if editor.document.transcriptStyle != nil || !editor.document.translationLanguages.isEmpty {
+                if !editor.document.translationLanguages.isEmpty {
                     Menu {
-                        versions
+                        TranslationToggle(editor: editor, display: $display)
                     } label: {
                         Image(systemName: "text.badge.checkmark")
                     }
@@ -559,12 +576,27 @@ struct DocumentViewOptions: View {
                     .accessibilityLabel(TXL.t("editor.translationToggle", "Versión del texto"))
                 }
             } else {
-                versions
+                TranslationToggle(editor: editor, display: $display)
             }
-            if editor.hasSegments { FormatMenu(isIcon: room != .full) }
-            CopyButton(icon: room == .full ? nil : "doc.on.doc") { editor.textToCopy(display) }
-                .buttonStyle(TXSecondaryButtonStyle(size: .small))
-                .help(TXL.t("editor.copyAll.help", "Copiar todo el texto, como se ve ⇧⌘C"))
+            if editor.isTranscribingAlternate {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                if room == .full {
+                    Text(TXL.t("editor.style.working", "Creando la otra versión…"))
+                        .font(TX.Typography.secondary)
+                        .foregroundStyle(TX.Colors.textSecondary)
+                }
+            }
+            if editor.document.canImprove {
+                ImproveButton(editor: editor, isShort: room != .full)
+            } else {
+                UndoImprovementButton(id: editor.document.id, isShort: room != .full)
+            }
+            if editor.hasSegments { FormatMenu(editor: editor, isIcon: room != .full) }
+            if editor.document.pendingSettings == nil || !editor.document.text.isEmpty {
+                CopyButton(icon: room == .full ? nil : "doc.on.doc") { editor.textToCopy(display) }
+                    .buttonStyle(TXSecondaryButtonStyle(size: .small))
+                    .help(TXL.t("editor.copyAll.help", "Copiar todo el texto, como se ve ⇧⌘C"))
+            }
             if editor.hasSegments {
                 Button { editor.favoritesOnly.toggle() } label: { Image(systemName: editor.favoritesOnly ? "star.fill" : "star") }
                     .buttonStyle(TXIconButtonStyle(isActive: editor.favoritesOnly))
@@ -576,38 +608,6 @@ struct DocumentViewOptions: View {
             }
         }
         .fixedSize()
-    }
-
-    @ViewBuilder private var versions: some View {
-        if editor.document.transcriptStyle != nil { StyleToggle(editor: editor) }
-        TranslationToggle(editor: editor, display: $display)
-    }
-}
-
-/// «Limpio / Literal» of a document.
-struct StyleToggle: View {
-    @ObservedObject var editor: DocumentEditor
-
-    var body: some View {
-        let reason = editor.alternateUnavailableReason
-        HStack(spacing: 8) {
-            Picker("", selection: Binding(get: { editor.document.transcriptStyle ?? .clean }, set: { editor.showStyle($0) })) {
-                Text(TXL.t("style.clean", "Limpio")).tag(TranscriptStyle.clean)
-                Text(TXL.t("style.literal", "Literal")).tag(TranscriptStyle.literal)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .disabled(reason != nil || editor.isTranscribingAlternate || editor.isEditing)
-            .accessibilityLabel(TXL.t("settings.style", "Estilo del texto"))
-            .help(reason ?? TXL.t("settings.style.help", "Limpio quita los «eh» y «mmm». Literal los conserva."))
-            if editor.isTranscribingAlternate {
-                ProgressView().controlSize(.small)
-                Text(TXL.t("editor.style.working", "Creando la otra versión…"))
-                    .font(TX.Typography.secondary)
-                    .foregroundStyle(TX.Colors.textSecondary)
-            }
-        }
     }
 }
 
@@ -668,7 +668,7 @@ struct TranslationToggle: View {
     var body: some View {
         if !availableLanguages.isEmpty {
             let lang = currentLanguage
-            HStack(spacing: 6) {
+            HStack(spacing: TX.Space.s8) {
                 if availableLanguages.count > 1 {
                     Menu(TXFormat.languageName(lang)) {
                         ForEach(availableLanguages, id: \.self) { code in
@@ -753,7 +753,7 @@ struct TranslationReadingView: View {
     let style: TX.TextStyle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.f("translation.readOnly", "Traducción al %@ · solo lectura", TXFormat.languageName(language).lowercased()))
                 .font(TX.Typography.secondary)
                 .foregroundStyle(TX.Colors.textSecondary)
@@ -775,7 +775,7 @@ struct PlainTextReadingView: View {
 
     var body: some View {
         let paragraphs = ParagraphBreaks.paragraphs(fromPlainText: text, language: language)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: TX.Space.s16) {
             Text(TXL.t("editor.plainText.note", "Este documento no tiene segmentos con tiempo: se muestra como texto continuo."))
                 .font(TX.Typography.secondary)
                 .foregroundStyle(TX.Colors.textSecondary)

@@ -21,7 +21,8 @@ enum SpeakerAssignment {
     /// misaligned word does not create a one-word segment.
     static let minimumRunWords = 2
 
-    static func assign(_ segments: [TranscriptionSegment], turns: [SpeakerTurn]) -> [TranscriptionSegment] {
+    /// - Parameter isCounted: the user has said how many speak, so everything is of one of them
+    static func assign(_ segments: [TranscriptionSegment], turns: [SpeakerTurn], isCounted: Bool = false) -> [TranscriptionSegment] {
         let turns = turns.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
         guard !turns.isEmpty else { return segments }
 
@@ -39,6 +40,14 @@ enum SpeakerAssignment {
             }
         }
 
+        if isCounted {
+            for index in labelled.indices where labelled[index].label == nil && !labelled[index].segment.isDeleted {
+                let segment = labelled[index].segment
+                func distance(_ turn: SpeakerTurn) -> TimeInterval { max(turn.start - segment.endTime, segment.startTime - turn.end) }
+                labelled[index].label = turns.min { distance($0) < distance($1) }?.label
+            }
+        }
+
         // Speakers are numbered in order of first appearance (0 is whoever talks first).
         var order: [String: Int] = [:]
         for case let (_, label?) in labelled where order[label] == nil {
@@ -49,6 +58,37 @@ enum SpeakerAssignment {
             segment.speaker = item.label.flatMap { order[$0] }
             return segment
         }
+    }
+
+    // MARK: Again
+
+    /// Gives every speaker the number of whoever talked at the same moments before, so the names stay with their voices.
+    /// - Returns: the segments and the numbers that are still the same person
+    static func keepNumbers(_ segments: [TranscriptionSegment], of old: [TranscriptionSegment]) -> ([TranscriptionSegment], kept: Set<Int>) {
+        let before = old.filter { !$0.isDeleted && $0.speaker != nil }.sorted { $0.startTime < $1.startTime }
+        var shared: [Int: [Int: TimeInterval]] = [:]
+        var first = 0
+        for segment in segments.sorted(by: { $0.startTime < $1.startTime }) {
+            guard let speaker = segment.speaker, !segment.isDeleted else { continue }
+            while first < before.count, before[first].endTime <= segment.startTime { first += 1 }
+            for other in before[first...].prefix(while: { $0.startTime < segment.endTime }) {
+                let time = min(segment.endTime, other.endTime) - max(segment.startTime, other.startTime)
+                if time > 0, let number = other.speaker { shared[speaker, default: [:]][number, default: 0] += time }
+            }
+        }
+        var numbers: [Int: Int] = [:]
+        let pairs = shared.flatMap { new, olds in olds.map { (new: new, old: $0.key, time: $0.value) } }
+        for pair in pairs.sorted(by: { ($0.time, $1.new) > ($1.time, $0.new) }) where numbers[pair.new] == nil && !numbers.values.contains(pair.old) {
+            numbers[pair.new] = pair.old
+        }
+        let kept = Set(numbers.values)
+        var free = (0...).lazy.filter { !kept.contains($0) }.makeIterator()
+        for speaker in Set(segments.compactMap(\.speaker)).sorted() where numbers[speaker] == nil { numbers[speaker] = free.next() }
+        return (segments.map { segment in
+            var segment = segment
+            segment.speaker = segment.speaker.flatMap { numbers[$0] }
+            return segment
+        }, kept)
     }
 
     // MARK: Words

@@ -113,6 +113,9 @@ final class JobManager: ObservableObject {
 
     // MARK: - Initialization
 
+    /// The documents as they were before being improved, until the app is closed.
+    @Published private(set) var beforeImproving: [UUID: Transcription] = [:]
+
     private init() {
         AppLogger.shared.log("JobManager initialized", category: .transcription)
     }
@@ -125,6 +128,7 @@ final class JobManager: ObservableObject {
     ///   - userInitiated: only explicit user actions start a missing model download.
     @discardableResult
     func enqueue(
+        id: UUID = UUID(),
         fileURL: URL,
         fileName: String,
         fileDuration: TimeInterval? = nil,
@@ -137,6 +141,7 @@ final class JobManager: ObservableObject {
         let task: ModelTask
         if case .recording = source { task = .recording } else { task = .files }
         var job = TranscriptionJob(
+            id: id,
             fileURL: fileURL,
             fileName: fileName,
             fileDuration: fileDuration,
@@ -153,16 +158,102 @@ final class JobManager: ObservableObject {
         return job.id
     }
 
+    /// Saves a recording to transcribe it another day, with what goes beside it to tell the voices apart.
+    @discardableResult
+    /// The text that was written while it recorded is the one of the document.
+    func keep(recording: URL, name: String, duration: TimeInterval, settings: TranscriptionSettings, live: LiveText) -> UUID {
+        let id = UUID()
+        let audio = storage.persistAudioFile(from: recording, for: id)
+        if let audio { RecordingCompanions.move(from: recording, to: audio) }
+        var document = Transcription(
+            id: id, title: Self.title(ofMeeting: settings.recording?.title) ?? name, text: "", language: Transcription.noLanguage,
+            duration: duration, sourceURL: audio ?? recording)
+        document.recordingURL = recording
+        document.ownNotes = settings.notes
+        document.guests = settings.recording?.guests.nonEmpty
+        document.pendingSettings = settings
+        document.write(live, energy: audio.flatMap { RecordingCompanions.profile(of: $0) })
+        storage.saveTranscription(document)
+        LibraryStore.shared.didSave(document)
+        finishDocument(document)
+        return id
+    }
+
+    /// What comes after there is a text: its summary, and its copy in the notes of the user.
+    private func finishDocument(_ transcription: Transcription) {
+        guard AIController.summarisesAlways else { return NotesDestination.documentIsReady(transcription) }
+        // The note is saved with its summary.
+        Task {
+            await AIController.shared.summarise(newDocument: transcription)
+            if let document = LibraryStore.shared.document(transcription.id) { NotesDestination.documentIsReady(document) }
+        }
+    }
+
+    /// Hears the whole recording again. The new text takes the place of the one of the document.
+    /// - Parameters:
+    ///   - people: how many speak; nil to find it out, and with one nobody is told apart
+    ///   - preset: empty for the settings of the recording
+    func improve(_ document: Transcription, context: String, people: Int?, preset: String) {
+        let before = document.pendingSettings
+        var settings = preset.isEmpty ? before ?? RecordingController.settings(forPreset: "") : RecordingController.settings(forPreset: preset)
+        if preset.isEmpty, before == nil { settings.language = document.language }
+        settings.context = context.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        settings.enableDiarization = people != 1
+        settings.speakerCount = people
+        settings.notes = document.ownNotes
+        settings.recording = RecordingDetails(title: document.title, guests: document.guests ?? [], marks: document.marks ?? [])
+        transcribe(kept: document, with: settings)
+    }
+
+    /// The text of before, with its changes, its speakers and its marks. It can be improved again.
+    func undoImprovement(of id: UUID) {
+        guard var document = beforeImproving.removeValue(forKey: id) else { return }
+        // Otherwise a change that is waiting would bring the improved text back.
+        DocumentSaver.shared.flush()
+        if let improved = storage.find(id: id) { (document.title, document.ownNotes) = (improved.title, improved.ownNotes) }
+        if let audio = document.sourceURL {
+            if FileManager.default.fileExists(atPath: audio.path) { RecordingCompanions.keep(of: audio) } else { document.sourceURL = nil }
+        }
+        jobs.removeAll { $0.id == id }
+        storage.saveTranscription(document)
+        LibraryStore.shared.didSave(document)
+        DocumentSessions.shared.close(id)
+        AppLogger.shared.log("Improvement undone: \(id)", category: .transcription)
+        AccessibilityAnnouncer.announce(TXL.t("improve.undone", "Mejora revertida"))
+    }
+
+    /// For a recording of before that has no text.
+    func transcribe(kept document: Transcription) {
+        if let settings = document.pendingSettings { transcribe(kept: document, with: settings) }
+    }
+
+    private func transcribe(kept document: Transcription, with settings: TranscriptionSettings) {
+        guard let audio = document.sourceURL else { return }
+        if let job = job(document.id) {
+            guard ![.queued, .waitingModel, .processing].contains(job.status) else { return WorkspaceState.shared.open(job: job.id) }
+            jobs.removeAll { $0.id == job.id }
+        }
+        let id = enqueue(
+            id: document.id, fileURL: audio, fileName: document.title, fileDuration: document.duration, settings: settings,
+            source: .recording(microphone: true), userInitiated: true)
+        WorkspaceState.shared.open(job: id)
+    }
+
+    private static func title(ofMeeting title: String?) -> String? {
+        title?.nonEmpty.map { String($0.replacingOccurrences(of: "/", with: "-").prefix(60)) }
+    }
+
     /// Add multiple files to the queue (CLI, legacy callers).
     @discardableResult
     func enqueue(
         files: [(url: URL, name: String, duration: TimeInterval?)],
         settings: TranscriptionSettings,
-        source: JobSource = .file
+        source: JobSource = .file,
+        userInitiated: Bool = false
     ) -> [UUID] {
         files.map { file in
             enqueue(fileURL: file.url, fileName: file.name, fileDuration: file.duration,
-                    settings: settings, source: source)
+                    settings: settings, source: source, userInitiated: userInitiated)
         }
     }
 
@@ -341,6 +432,8 @@ final class JobManager: ObservableObject {
     /// «Automático» (o un modelo que no admite el idioma) pasa a un modelo concreto antes de
     /// entrar en la cola. Si el modelo cambia, un banner lo explica (nunca una alerta modal).
     private func applyModelSelection(to job: inout TranscriptionJob, task: ModelTask) {
+        // Tx, Shortcuts and the watched folders ask for «auto»: in the simple mode, the one that the user has chosen.
+        if SimpleModels.isOn { job.settings.selectedModelId = SimpleModels.id(for: job.settings.selectedModelId, chosen: TaskModelPreferences.shared.filesAssignment) }
         let prepared = ModelSelection.prepare(job.settings, task: task,
                                               filesAssignment: TaskModelPreferences.shared.filesAssignment)
         job.settings = prepared.settings
@@ -870,12 +963,12 @@ final class JobManager: ObservableObject {
             .replacingOccurrences(of: "-", with: " ")
             .trimmingCharacters(in: .whitespaces)
         title = job.linkTitle ?? (cleanedTitle.isEmpty ? localized("Transcripción", "Transcription") : String(cleanedTitle.prefix(50)))
-        if case .recording = job.source,
-           let meeting = MeetingWatcherService.shared.meetingState.currentSuggestedTitle, !meeting.isEmpty {
-            title = String(meeting.replacingOccurrences(of: "/", with: "-").prefix(60))
-        }
+        title = Self.title(ofMeeting: job.settings.recording?.title) ?? title
 
         let transcriptionId = job.id
+        // The document that is being improved, with the changes of the user.
+        let kept = storage.find(id: transcriptionId)
+        title = kept?.title ?? title
         let persistedAudioURL: URL?
         if job.settings.keepAudioFileInHistory {
             persistedAudioURL = await persistPlayableAudio(of: job)
@@ -887,14 +980,25 @@ final class JobManager: ObservableObject {
         var speakerNames = result.speakerNames
         if job.source.isRecording || job.source == .recovered {
             // Without separate tracks, the loudness of the microphone says who is at it.
-            if speakerNames == nil, let data = try? Data(contentsOf: RecordingCompanions.energy(of: job.fileURL)),
-               let profile = try? JSONDecoder().decode(EnergyProfile.self, from: data),
+            if speakerNames == nil, let profile = RecordingCompanions.profile(of: job.fileURL),
                let me = MeetingSpeakerLabeler.meSpeaker(
                    segments: result.segments, frames: profile.frames, frameSeconds: profile.frameSeconds) {
                 speakerNames = ["\(me)": TXL.t("speakers.me", "Yo")]
             }
-            RecordingCompanions.remove(of: job.fileURL)
+            if kept?.canImprove == true, persistedAudioURL != nil {
+                RecordingCompanions.removeNextTime(of: job.fileURL)
+            } else {
+                RecordingCompanions.remove(of: job.fileURL)
+            }
         }
+        // The two sides of a meeting are two speakers without looking for them.
+        let hidesSpeakers = kept != nil && !job.settings.enableDiarization
+        let segments = hidesSpeakers ? result.segments.map { segment in
+            var segment = segment
+            segment.speaker = nil
+            return segment
+        } : result.segments
+        if hidesSpeakers { speakerNames = nil }
 
         var transcription = Transcription(
             id: transcriptionId,
@@ -902,9 +1006,9 @@ final class JobManager: ObservableObject {
             text: result.plainText,
             language: job.settings.language == "auto" ? (job.detectedLanguage ?? job.settings.language) : job.settings.language,
             duration: job.fileDuration ?? result.segments.last?.endTime ?? 0,
-            createdAt: Date(),
+            createdAt: kept?.createdAt ?? Date(),
             sourceURL: persistedAudioURL,
-            segments: result.segments.isEmpty ? nil : result.segments,
+            segments: segments.isEmpty ? nil : segments,
             speakerNames: speakerNames,
             modelId: job.settings.selectedModelId,
             engine: ModelCatalog.descriptor(id: job.settings.selectedModelId)?.engine.rawValue,
@@ -915,9 +1019,16 @@ final class JobManager: ObservableObject {
             transcription.transcriptStyle = job.settings.transcriptStyle ?? .clean
         }
         transcription.context = job.settings.context
-        transcription.ownNotes = job.settings.notes
-        if job.source.isRecording || job.source == .recovered { transcription.recordingURL = job.fileURL }
+        transcription.ownNotes = kept?.ownNotes ?? job.settings.notes
+        if job.source.isRecording || job.source == .recovered { transcription.recordingURL = kept?.recordingURL ?? job.fileURL }
+        if let details = job.settings.recording { transcription.add(details) }
+        transcription.favor(kept?.segments?.filter { $0.isFavorite && !$0.isDeleted }.map { ($0.startTime + $0.endTime) / 2 } ?? [])
 
+        let spokenNames = SpokenNames.names(in: transcription)
+        if !spokenNames.isEmpty {
+            transcription.spokenNames = spokenNames
+            transcription.speakerNames = (transcription.speakerNames ?? [:]).merging(spokenNames.mapValues(\.name)) { own, _ in own }
+        }
         transcription.suggestedNames = await KnownVoices.shared.names(for: transcription, audio: persistedAudioURL ?? job.fileURL)
 
         storage.saveTranscription(transcription)
@@ -931,8 +1042,12 @@ final class JobManager: ObservableObject {
         // The history learns about the document before the completion is announced, so
         // opening it from the job view does not race the asynchronous reload.
         LibraryStore.shared.didSave(transcription)
+        if let kept {
+            if kept.canImprove { beforeImproving[transcriptionId] = kept }
+            DocumentSessions.shared.close(transcriptionId)
+        }
         publishCompletion(id: transcriptionId, title: title)
-        NotesDestination.documentIsReady(transcription)
+        finishDocument(transcription)
 
         // Watch folders: auto-export next to the source file when enabled
         if WatchedFoldersManager.shared.autoExport,

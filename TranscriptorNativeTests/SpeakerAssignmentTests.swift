@@ -18,6 +18,13 @@ final class SpeakerAssignmentTests: XCTestCase {
         XCTAssertEqual(out.map(\.id), segs.map(\.id))
     }
 
+    func testWithANumberOfSpeakersNobodyIsLeftOut() {
+        let segments = [TranscriptionSegment(startTime: 0, endTime: 4, text: "Hola"), TranscriptionSegment(startTime: 10, endTime: 12, text: "Bien")]
+        let turns = [turn(0, 4, "A"), turn(20, 24, "B")]
+        XCTAssertEqual(SpeakerAssignment.assign(segments, turns: turns).map(\.speaker), [0, nil])
+        XCTAssertEqual(SpeakerAssignment.assign(segments, turns: turns, isCounted: true).map(\.speaker), [0, 0])
+    }
+
     func testSegmentIsSplitWhereTheSpeakerChanges() {
         let words = [
             Word(start: 0.0, end: 0.4, text: "Muchas"), Word(start: 0.5, end: 0.9, text: "gracias"),

@@ -60,7 +60,7 @@ struct JobView: View {
     // MARK: Header
 
     private func header(_ presentation: JobPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
             HStack(spacing: TX.Space.s8) {
                 Text(presentation.title)
                     .txStyle(TX.Typography.documentTitle)
@@ -108,9 +108,9 @@ struct JobView: View {
 
     /// One line while the text arrives; a click shows all the steps.
     private func progress(_ presentation: JobPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
             Button { showsSteps.toggle() } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: TX.Space.s8) {
                     Text(presentation.phaseWithTimeLeft)
                         .font(TX.Typography.uiMedium.digits)
                         .foregroundStyle(TX.Colors.textPrimary)
@@ -133,9 +133,9 @@ struct JobView: View {
     private func steps(_ presentation: JobPresentation) -> some View {
         let steps = JobStep.steps(for: job)
         let current = JobStep.current(for: job).flatMap { steps.firstIndex(of: $0) } ?? 0
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: TX.Space.s8) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                     Group {
                         if index < current {
                             Image(systemName: "checkmark").foregroundStyle(TX.Colors.textSecondary)
@@ -148,7 +148,7 @@ struct JobView: View {
                     .font(TX.Typography.secondary)
                     .frame(width: 16)
                     .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: TX.Space.s4) {
                         Text(index == current ? presentation.phaseText : step.title)
                             .font(index == current ? TX.Typography.uiMedium.digits : TX.Typography.ui)
                             .foregroundStyle(index == current ? TX.Colors.textPrimary : TX.Colors.textSecondary)
@@ -172,7 +172,7 @@ struct JobView: View {
         let modelDisplayName = desc?.displayName ?? modelId
         let technicalName = modelId
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
             switch downloads.state(for: modelId) {
             case .downloading(let received, let total):
                 Text(total > 0
@@ -202,11 +202,11 @@ struct JobView: View {
                 Text(TXL.f("model.notDownloaded", "%@ no está descargado", modelDisplayName))
                     .font(TX.Typography.uiMedium).foregroundStyle(TX.Colors.textPrimary)
                     .help(technicalName)
-                let size = ModelStorageService.shared.displaySize(for: modelId)
-                Text(TXL.f("model.downloadSize", "Ocupa %@ en disco.", size))
+                Text(TXL.t("model.downloadOnce", "Se descarga una sola vez. La transcripción empieza cuando termine."))
                     .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
-                Button(TXL.t("model.download", "Descargar")) { downloads.download(modelId) }
-                    .buttonStyle(TXSecondaryButtonStyle())
+                Button(TXL.f("model.downloadWithSize", "Descargar · %@", ModelStorageService.shared.displaySize(for: modelId))) { downloads.download(modelId) }
+                    .buttonStyle(TXPrimaryButtonStyle())
+                    .padding(.top, TX.Space.s4)
             }
         }
     }
@@ -290,11 +290,6 @@ struct JobErrorPanel: View {
                     NSWorkspace.shared.activateFileViewerSelecting([job.fileURL])
                 }
                 .buttonStyle(TXSecondaryButtonStyle())
-                Button(TXL.t("job.remove", "Quitar")) {
-                    JobManager.shared.remove(jobId: job.id)
-                    workspace.goHome()
-                }
-                .buttonStyle(TXSecondaryButtonStyle())
             }
         case .modelDownload(let model):
             let desc = ModelCatalog.descriptor(id: model)
@@ -343,12 +338,12 @@ struct ErrorBlock<Actions: View>: View {
     @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: TX.Space.s8) {
+            HStack(alignment: .firstTextBaseline, spacing: TX.Space.s8) {
                 Image(systemName: "xmark.octagon")
                     .foregroundStyle(TX.Colors.error)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: TX.Space.s4) {
                     Text(title)
                         .font(TX.Typography.uiSemibold)
                         .foregroundStyle(TX.Colors.textPrimary)
@@ -358,11 +353,12 @@ struct ErrorBlock<Actions: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            HStack(spacing: 8) { actions() }
-                .padding(.leading, 24)
+            HStack(spacing: TX.Space.s8) { actions() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, TX.Space.s24)
             if let details, !details.isEmpty {
                 DisclosureGroup(isExpanded: $expanded) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: TX.Space.s8) {
                         ScrollView {
                             Text(details)
                                 .font(TX.Typography.timestamp)
@@ -374,18 +370,17 @@ struct ErrorBlock<Actions: View>: View {
                         CopyButton { details }
                             .buttonStyle(TXBorderlessButtonStyle())
                     }
-                    .padding(.top, 6)
+                    .padding(.top, TX.Space.s8)
                 } label: {
                     Text(TXL.t("common.technicalDetails", "Detalles técnicos"))
                         .font(TX.Typography.secondary)
                         .foregroundStyle(TX.Colors.textSecondary)
                 }
-                .padding(.leading, 24)
+                .padding(.leading, TX.Space.s24)
             }
         }
-        .padding(12)
+        .padding(TX.Space.s16)
         .background(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).fill(TX.Colors.error.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: TX.Radius.row, style: .continuous).strokeBorder(TX.Colors.error.opacity(0.4), lineWidth: 1))
         .accessibilityElement(children: .contain)
     }
 }
@@ -403,7 +398,7 @@ struct CopyCommandButton: View {
 struct FlowTags: View {
     let tags: [String]
     var body: some View {
-        FlowLayout(spacing: 6) {
+        FlowLayout(spacing: TX.Space.s8) {
             ForEach(tags, id: \.self) { TXChip(text: $0) }
         }
     }
@@ -417,7 +412,7 @@ struct StreamedText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: TX.Space.s12) {
+        LazyVStack(alignment: .leading, spacing: TX.Space.s16) {
             ForEach(job.streamSegments) { segment in
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text(TXFormat.timestamp(segment.start, documentDuration: job.fileDuration ?? segment.end))
@@ -435,7 +430,7 @@ struct StreamedText: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
             }
             if job.status == .processing {
-                WaitingFragments().padding(.leading, TX.Size.timestampGutter).padding(.top, 4)
+                WaitingFragments().padding(.leading, TX.Size.timestampGutter).padding(.top, TX.Space.s4)
             }
         }
         .padding(.top, TX.Space.s16)

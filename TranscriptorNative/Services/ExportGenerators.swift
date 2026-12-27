@@ -98,7 +98,7 @@ struct CSVExportGenerator: ExportGenerator {
 
 struct HTMLExportGenerator: ExportGenerator {
     func generate(from document: ExportDocument) throws -> Data {
-        guard !document.isEmpty else { throw ExportError.noContent }
+        guard !document.isEmpty || !document.summary.isEmpty else { throw ExportError.noContent }
 
         let html = buildHTML(from: document)
         guard let data = html.data(using: .utf8) else { throw ExportError.noContent }
@@ -129,6 +129,8 @@ struct HTMLExportGenerator: ExportGenerator {
                 <main class="content">
         """
 
+        html += summaryHTML(document.summary)
+
         if document.segments.isEmpty {
             // Plain text mode
             html += """
@@ -136,20 +138,12 @@ struct HTMLExportGenerator: ExportGenerator {
                             \(formatPlainTextAsHTML(document.plainText))
                         </div>
             """
-        } else if document.hasSpeakers {
-            // Speaker-grouped mode
-            html += buildSpeakerHTML(from: document)
         } else {
-            // Segment table mode (no speakers)
-            html += buildSegmentTableHTML(from: document)
+            html += linesHTML(from: document)
         }
 
         html += """
                 </main>
-
-                <footer class="doc-footer">
-                    <p>\(TXL.t("export.footer", "Exportado desde Transcriptor X"))</p>
-                </footer>
             </div>
         </body>
         </html>
@@ -162,243 +156,76 @@ struct HTMLExportGenerator: ExportGenerator {
 
     private var cssStyles: String {
         """
+        :root {
+            color-scheme: light dark;
+            --paper: #ffffff; --ink: #1a1a1a; --quiet: #565656; --line: #e2e2e2;
+            --s0: #1f62c4; --s1: #16754e; --s2: #b02a72; --s3: #0e7287; --s4: #6a4fc0; --s5: #656c10;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --paper: #1a1a1a; --ink: #ececec; --quiet: #ababab; --line: #2e2e2e;
+                --s0: #6ba6ff; --s1: #5ccfa0; --s2: #f58bc0; --s3: #4fc3d9; --s4: #b9a7f5; --s5: #c3cc62;
+            }
+        }
         * { margin: 0; padding: 0; box-sizing: border-box; }
-
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
-            background: #0a0a0f;
-            color: #e8e8ec;
-            line-height: 1.7;
-            -webkit-font-smoothing: antialiased;
+            font: 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: var(--paper);
+            color: var(--ink);
         }
-
-        .container {
-            max-width: 860px;
-            margin: 0 auto;
-            padding: 48px 32px;
-        }
-
-        .doc-header {
-            margin-bottom: 40px;
-            padding-bottom: 24px;
-            border-bottom: 1px solid rgba(255,255,255,0.08);
-        }
-
-        .doc-header h1 {
-            font-size: 28px;
-            font-weight: 700;
-            color: #ffffff;
-            margin-bottom: 12px;
-            letter-spacing: -0.02em;
-        }
-
-        .meta {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 16px;
-        }
-
-        .meta-item {
-            font-size: 13px;
-            color: #8e8e93;
-            background: rgba(255,255,255,0.04);
-            padding: 4px 12px;
-            border-radius: 20px;
-        }
-
-        .content {
-            margin-bottom: 48px;
-        }
-
-        .plain-text {
-            font-size: 15px;
-            line-height: 1.8;
-            color: #d1d1d6;
-            white-space: pre-wrap;
-        }
-
-        .plain-text p {
-            margin-bottom: 16px;
-        }
-
-        /* Segment Table */
-        .segment-table {
-            width: 100%;
-            border-collapse: collapse;
-        }
-
-        .segment-table th {
-            text-align: start;
-            font-size: 11px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #636366;
-            padding: 8px 12px;
-            border-bottom: 1px solid rgba(255,255,255,0.08);
-        }
-
-        .segment-table td {
-            padding: 10px 12px;
-            font-size: 14px;
-            vertical-align: top;
-            border-bottom: 1px solid rgba(255,255,255,0.03);
-        }
-
-        .segment-table tr:hover {
-            background: rgba(255,255,255,0.02);
-        }
-
-        .time-cell {
-            color: #8e8e93;
-            font-family: 'SF Mono', 'Menlo', monospace;
-            font-size: 12px;
-            white-space: nowrap;
-        }
-
-        .text-cell {
-            color: #e8e8ec;
-        }
-
-        /* Speaker blocks */
-        .speaker-block {
-            margin-bottom: 24px;
-        }
-
-        .speaker-label {
-            display: inline-block;
-            font-size: 12px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            padding: 3px 10px;
-            border-radius: 6px;
-            margin-bottom: 8px;
-        }
-
-        .speaker-segment {
-            padding-block: 6px;
-            padding-inline-start: 16px;
-            border-inline-start: 2px solid rgba(255,255,255,0.06);
-            margin-bottom: 4px;
-        }
-
-        .speaker-segment .timestamp {
-            font-family: 'SF Mono', 'Menlo', monospace;
-            font-size: 11px;
-            color: #636366;
-            margin-inline-end: 8px;
-        }
-
-        .speaker-segment .text {
-            font-size: 14px;
-            color: #d1d1d6;
-        }
-
-        /* Speaker colors */
-        .speaker-0 { color: #5AC8FA; background: rgba(90,200,250,0.12); }
-        .speaker-1 { color: #FF9F0A; background: rgba(255,159,10,0.12); }
-        .speaker-2 { color: #30D158; background: rgba(48,209,88,0.12); }
-        .speaker-3 { color: #BF5AF2; background: rgba(191,90,242,0.12); }
-        .speaker-4 { color: #FF375F; background: rgba(255,55,95,0.12); }
-        .speaker-5 { color: #64D2FF; background: rgba(100,210,255,0.12); }
-        .speaker-border-0 { border-inline-start-color: #5AC8FA; }
-        .speaker-border-1 { border-inline-start-color: #FF9F0A; }
-        .speaker-border-2 { border-inline-start-color: #30D158; }
-        .speaker-border-3 { border-inline-start-color: #BF5AF2; }
-        .speaker-border-4 { border-inline-start-color: #FF375F; }
-        .speaker-border-5 { border-inline-start-color: #64D2FF; }
-
-        .doc-footer {
-            text-align: center;
-            padding-top: 24px;
-            border-top: 1px solid rgba(255,255,255,0.06);
-            font-size: 12px;
-            color: #48484a;
-        }
-
-        @media print {
-            body { background: white; color: #1c1c1e; }
-            .doc-header { border-bottom-color: #e5e5ea; }
-            .doc-header h1 { color: #1c1c1e; }
-            .meta-item { background: #f2f2f7; color: #3a3a3c; }
-            .segment-table td { border-bottom-color: #e5e5ea; }
-            .segment-table th { border-bottom-color: #c7c7cc; color: #3a3a3c; }
-            .text-cell, .plain-text, .speaker-segment .text { color: #1c1c1e; }
-            .time-cell { color: #636366; }
-            .doc-footer { border-top-color: #e5e5ea; color: #aeaeb2; }
-            .segment-table tr:hover { background: transparent; }
-        }
+        .container { max-width: 72ch; margin: 0 auto; padding: 64px 24px; }
+        h1 { font-size: 28px; line-height: 1.2; font-weight: 650; margin-bottom: 8px; text-wrap: balance; }
+        h2 { font-size: 20px; line-height: 1.25; font-weight: 600; margin: 48px 0 16px; }
+        h3 { font-size: 16px; line-height: 1.25; font-weight: 600; margin: 24px 0 8px; }
+        .meta { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; color: var(--quiet); }
+        .content { margin-top: 48px; }
+        p + p { margin-top: 16px; }
+        ul { padding-inline-start: 24px; }
+        li { margin-bottom: 4px; }
+        time { color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+        .line { display: grid; grid-template-columns: 64px 1fr; gap: 8px; margin-bottom: 8px; }
+        .line time { line-height: 24px; }
+        .speaker { font-weight: 600; margin: 32px 0 8px; }
+        .speaker-0 { color: var(--s0); } .speaker-1 { color: var(--s1); } .speaker-2 { color: var(--s2); }
+        .speaker-3 { color: var(--s3); } .speaker-4 { color: var(--s4); } .speaker-5 { color: var(--s5); }
+        @media print { .container { padding: 0; } }
         """
     }
 
     // MARK: - Content Builders
 
-    private func buildSegmentTableHTML(from document: ExportDocument) -> String {
-        var html = """
-                    <table class="segment-table">
-                        <thead>
-                            <tr>
-                                <th>\(TXL.t("export.column.time", "Tiempo"))</th>
-                                <th>\(TXL.t("export.column.text", "Texto"))</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-        """
-
+    private func linesHTML(from document: ExportDocument) -> String {
+        var html = ""
+        var speaker: Int?
         for segment in document.segments {
-            html += """
-                            <tr>
-                                <td class="time-cell">\(segment.formattedStartTime)</td>
-                                <td class="text-cell">\(escapeHTML(segment.text))</td>
-                            </tr>
-            """
+            if document.hasSpeakers, segment.speaker != speaker, let new = segment.speaker {
+                html += "<p class=\"speaker speaker-\(new % 6)\">\(escapeHTML(document.speakerLabel(new)))</p>\n"
+                speaker = new
+            }
+            html += "<div class=\"line\"><time>\(segment.formattedStartTime)</time><span>\(escapeHTML(segment.text))</span></div>\n"
         }
-
-        html += """
-                        </tbody>
-                    </table>
-        """
         return html
     }
 
-    private func buildSpeakerHTML(from document: ExportDocument) -> String {
-        var html = ""
-        var currentSpeaker: Int? = nil
-
-        for segment in document.segments {
-            if segment.speaker != currentSpeaker {
-                // Close previous block
-                if currentSpeaker != nil {
-                    html += "            </div>\n"
-                }
-                currentSpeaker = segment.speaker
-                let speakerIndex = currentSpeaker ?? 0
-                let colorClass = "speaker-\(speakerIndex % 6)"
-                let borderClass = "speaker-border-\(speakerIndex % 6)"
-
-                html += """
-                        <div class="speaker-block">
-                            <span class="speaker-label \(colorClass)">\(document.speakerLabel(speakerIndex))</span>
-                """
-                _ = borderClass // used below per segment
+    private func summaryHTML(_ summary: SummaryOutline) -> String {
+        guard !summary.isEmpty else { return "" }
+        var html = "", level: Int?
+        for line in summary.lines {
+            var next: Int?
+            if case .item(let own) = line.kind { next = own }
+            for _ in (next ?? -1)..<max(level ?? -1, next ?? -1) { html += "</ul>\n" }
+            for _ in (level ?? -1)..<max(next ?? -1, level ?? -1) { html += "<ul>\n" }
+            level = next
+            let text = (line.person.map { "<strong>\(escapeHTML($0)):</strong> " } ?? "") + escapeHTML(line.text)
+            switch line.kind {
+            case .title: html += "<h2>\(text)</h2>\n"
+            case .heading: html += "<h3>\(text)</h3>\n"
+            case .item: html += "<li>\(text)\(line.time.map { " <time>\($0)</time>" } ?? "")</li>\n"
+            case .text: html += "<p>\(text)</p>\n"
             }
-
-            let borderClass = "speaker-border-\((segment.speaker ?? 0) % 6)"
-            html += """
-                            <div class="speaker-segment \(borderClass)">
-                                <span class="timestamp">\(segment.formattedStartTime)</span>
-                                <span class="text">\(escapeHTML(segment.text))</span>
-                            </div>
-            """
         }
-
-        // Close last block
-        if currentSpeaker != nil {
-            html += "            </div>\n"
-        }
-
-        return html
+        for _ in 0..<((level ?? -1) + 1) { html += "</ul>\n" }
+        return html + "<h2>\(escapeHTML(SummaryOutline.transcript))</h2>\n"
     }
 
     // MARK: - Utilities
@@ -423,7 +250,7 @@ struct HTMLExportGenerator: ExportGenerator {
 
 struct DOCXExportGenerator {
     func generate(from document: ExportDocument) async throws -> Data {
-        guard !document.isEmpty else { throw ExportError.noContent }
+        guard !document.isEmpty || !document.summary.isEmpty else { throw ExportError.noContent }
 
         // Create temporary directory for DOCX structure
         let tempDir = FileManager.default.temporaryDirectory
@@ -520,10 +347,11 @@ struct DOCXExportGenerator {
         """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/></w:rPr></w:rPrDefault></w:docDefaults>
             <w:style w:type="paragraph" w:styleId="Title">
                 <w:name w:val="Title"/>
                 <w:pPr><w:spacing w:after="240"/></w:pPr>
-                <w:rPr>
+                <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
                     <w:b/><w:sz w:val="52"/><w:szCs w:val="52"/>
                     <w:color w:val="1C1C1E"/>
                 </w:rPr>
@@ -531,23 +359,33 @@ struct DOCXExportGenerator {
             <w:style w:type="paragraph" w:styleId="Metadata">
                 <w:name w:val="Metadata"/>
                 <w:pPr><w:spacing w:after="60"/></w:pPr>
-                <w:rPr>
+                <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
                     <w:sz w:val="20"/><w:szCs w:val="20"/>
-                    <w:color w:val="8E8E93"/>
+                    <w:color w:val="565656"/>
                 </w:rPr>
+            </w:style>
+            <w:style w:type="paragraph" w:styleId="Heading1">
+                <w:name w:val="heading 1"/>
+                <w:pPr><w:keepNext/><w:spacing w:before="480" w:after="160"/><w:outlineLvl w:val="0"/></w:pPr>
+                <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="34"/><w:szCs w:val="34"/><w:color w:val="1C1C1E"/></w:rPr>
+            </w:style>
+            <w:style w:type="paragraph" w:styleId="Heading2">
+                <w:name w:val="heading 2"/>
+                <w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr>
+                <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="26"/><w:szCs w:val="26"/><w:color w:val="1C1C1E"/></w:rPr>
             </w:style>
             <w:style w:type="paragraph" w:styleId="SpeakerLabel">
                 <w:name w:val="Speaker Label"/>
                 <w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr>
-                <w:rPr>
+                <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
                     <w:b/><w:sz w:val="22"/><w:szCs w:val="22"/>
-                    <w:color w:val="5AC8FA"/>
+                    <w:color w:val="1F62C4"/>
                 </w:rPr>
             </w:style>
             <w:style w:type="paragraph" w:styleId="Timestamp">
                 <w:name w:val="Timestamp"/>
                 <w:pPr><w:spacing w:after="40"/></w:pPr>
-                <w:rPr>
+                <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
                     <w:sz w:val="18"/><w:szCs w:val="18"/>
                     <w:color w:val="636366"/>
                     <w:rFonts w:ascii="Menlo" w:hAnsi="Menlo"/>
@@ -556,7 +394,7 @@ struct DOCXExportGenerator {
             <w:style w:type="paragraph" w:styleId="BodyText">
                 <w:name w:val="Body Text"/>
                 <w:pPr><w:spacing w:after="120"/></w:pPr>
-                <w:rPr>
+                <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
                     <w:sz w:val="24"/><w:szCs w:val="24"/>
                     <w:color w:val="1C1C1E"/>
                 </w:rPr>
@@ -583,6 +421,20 @@ struct DOCXExportGenerator {
         // Separator (empty paragraph)
         body += "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"E5E5EA\"/></w:pBdr></w:pPr></w:p>"
 
+        if !document.summary.isEmpty {
+            for line in document.summary.lines {
+                switch line.kind {
+                case .title: body += paragraph(text: escapeXML(line.text), style: "Heading1", direction: direction)
+                case .heading: body += paragraph(text: escapeXML(line.text), style: "Heading2", direction: direction)
+                case .item(let level):
+                    body += paragraph(text: "•\u{2002}" + escapeXML(line.sentence), style: "BodyText", direction: direction + "<w:ind w:left=\"\(360 * (level + 1))\" w:hanging=\"240\"/>",
+                                      isRightToLeft: !direction.isEmpty)
+                case .text: body += paragraph(text: escapeXML(line.text), style: "BodyText", direction: direction)
+                }
+            }
+            body += paragraph(text: escapeXML(SummaryOutline.transcript), style: "Heading1", direction: direction)
+        }
+
         if document.segments.isEmpty {
             // Plain text
             let paragraphs = document.plainText.components(separatedBy: "\n\n")
@@ -598,7 +450,7 @@ struct DOCXExportGenerator {
             for segment in document.segments {
                 if segment.speaker != currentSpeaker {
                     currentSpeaker = segment.speaker
-                    body += paragraph(text: document.speakerLabel(currentSpeaker ?? 0), style: "SpeakerLabel", direction: direction)
+                    body += paragraph(text: escapeXML(document.speakerLabel(currentSpeaker ?? 0)), style: "SpeakerLabel", direction: direction)
                 }
                 // Timestamp + text in a single paragraph with mixed runs
                 body += timestampTextParagraph(
@@ -628,11 +480,11 @@ struct DOCXExportGenerator {
     // MARK: - XML Helpers
 
     /// `direction` is `<w:bidi/>` in a text that is read from right to left, and nothing in the others.
-    private func paragraph(text: String, style: String, direction: String) -> String {
+    private func paragraph(text: String, style: String, direction: String, isRightToLeft: Bool? = nil) -> String {
         """
         <w:p>
             <w:pPr><w:pStyle w:val="\(style)"/>\(direction)</w:pPr>
-            <w:r>\(direction.isEmpty ? "" : "<w:rPr><w:rtl/></w:rPr>")<w:t xml:space="preserve">\(text)</w:t></w:r>
+            <w:r>\(isRightToLeft ?? !direction.isEmpty ? "<w:rPr><w:rtl/></w:rPr>" : "")<w:t xml:space="preserve">\(text)</w:t></w:r>
         </w:p>
         """
     }

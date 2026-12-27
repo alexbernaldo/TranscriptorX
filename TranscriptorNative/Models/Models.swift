@@ -251,6 +251,17 @@ struct TranscriptionSettings: Codable, Equatable {
     var context: String?
     /// What the user wrote while it was recorded.
     var notes: String?
+    /// How many people speak, when the user knows it. Never a default either.
+    var speakerCount: Int?
+    /// What is known of a recording besides its sound.
+    var recording: RecordingDetails?
+
+    /// What can be the default: the rest is of one audio.
+    var withoutOwnDetails: TranscriptionSettings {
+        var settings = self
+        (settings.context, settings.notes, settings.speakerCount, settings.recording) = (nil, nil, nil, nil)
+        return settings
+    }
     
     // Export options
     var exportStyle: ExportStyle = .segments
@@ -296,6 +307,13 @@ struct TranscriptionSettings: Codable, Equatable {
         enableDiarization: true,
         timestamps: true
     )
+}
+
+/// The meeting in the calendar and what the user marks while it is recorded.
+struct RecordingDetails: Codable, Equatable {
+    var title: String?
+    var guests: [String] = []
+    var marks: [TimeInterval] = []
 }
 
 // MARK: - Export Format
@@ -357,9 +375,20 @@ struct Transcription: Identifiable, Codable, Equatable {
     var recordingURL: URL? = nil
     /// Names of known voices that the user has not accepted yet, by number of speaker.
     var suggestedNames: [String: String]? = nil
+    /// Names that the app has put because of what is said, by number of speaker, until the user has seen them.
+    var spokenNames: [String: SpokenName]? = nil
     /// What the user wrote while it was recorded, and the notes that the AI has taken.
     var ownNotes: String? = nil
     var meetingNotes: MeetingNotes? = nil
+    /// Who was invited to the meeting, to propose their names.
+    var guests: [String]? = nil
+    /// The moments that the user marked while it was recorded.
+    var marks: [TimeInterval]? = nil
+    /// A recording kept without its text, and how it has to be transcribed.
+    var pendingSettings: TranscriptionSettings? = nil
+
+    /// The language of what is still not transcribed.
+    static let noLanguage = "und"
     
     init(
         id: UUID = UUID(),
@@ -415,6 +444,9 @@ struct Transcription: Identifiable, Codable, Equatable {
         copy.context = context
         copy.ownNotes = ownNotes
         copy.meetingNotes = meetingNotes
+        copy.guests = guests
+        copy.marks = marks
+        copy.pendingSettings = pendingSettings
         return copy
     }
 

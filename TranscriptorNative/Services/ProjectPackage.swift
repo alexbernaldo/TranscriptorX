@@ -25,6 +25,7 @@ enum ProjectPackage {
         var document = transcription
         document.recordingURL = nil
         document.suggestedNames = nil
+        document.spokenNames = nil
         try JSONEncoder().encode(document)
             .write(to: work.appendingPathComponent("transcript.json"))
 

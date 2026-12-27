@@ -18,6 +18,8 @@ struct ExportDocument {
     let paragraphs: [String]
     /// Nombres personalizados de hablantes: clave = índice como String (#8).
     var speakerNames: [String: String]? = nil
+    /// Goes before the text.
+    var summary = SummaryOutline()
 
     struct ExportSegment {
         let startTime: TimeInterval

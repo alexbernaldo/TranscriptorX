@@ -1,73 +1,163 @@
 import AVFoundation
 
-/// A short conversation between two system voices, made on this Mac for those who have no file at hand.
+/// A short meeting between three system voices, made on this Mac, with its text, its people and its summary: what the app gives
+/// back, without waiting for a model or having a file at hand.
 enum SampleAudio {
     enum Failure: Error { case noVoice, noSound }
 
-    private static let sampleRate = 22_050.0
+    struct Turn {
+        let speaker: Int
+        let text: String
+    }
 
-    static func turns(language: String) -> [String] {
-        language == "es"
-            ? ["Buenos días, Marta. ¿Cómo va la migración de los datos?",
-               "Muy bien. Terminamos ayer por la tarde y hoy revisamos los permisos.",
-               "Perfecto. ¿Necesitas algo más para cerrarla esta semana?",
-               "Solo una cosa: que alguien apruebe el informe antes del viernes.",
-               "Yo me encargo. Mañana por la mañana lo tienes firmado."]
-            : ["Good morning, Martha. How is the data migration going?",
-               "Very well. We finished yesterday afternoon and today we are checking the permissions.",
-               "Perfect. Do you need anything else to close it this week?",
-               "Just one thing: someone has to approve the report before Friday.",
-               "I will take care of it. You will have it signed tomorrow morning."]
+    private static let sampleRate = 22_050.0
+    private static let pause = 0.35
+
+    static func turns(language: String) -> [Turn] {
+        let texts = language == "es"
+            ? [(0, "Buenos días. Hoy cerramos la fecha del lanzamiento. Luis, ¿cómo va la web?"),
+               (1, "Casi lista. Solo falta la página de precios."),
+               (2, "Yo tengo los textos. Se los paso a Luis esta tarde."),
+               (0, "Gracias, Ana. Entonces lanzamos el lunes."),
+               (1, "De acuerdo, el lunes."),
+               (2, "¿Y quién avisa a los clientes?"),
+               (0, "Alguien tiene que escribirles mañana.")]
+            : [(0, "Good morning. Today we set the launch date. Lewis, how is the website going?"),
+               (1, "Almost ready. Only the pricing page is missing."),
+               (2, "I have the texts. I will send them to Lewis this afternoon."),
+               (0, "Thanks, Ann. So we launch on Monday."),
+               (1, "Agreed, on Monday."),
+               (2, "And who tells the customers?"),
+               (0, "Someone has to write to them tomorrow.")]
+        return texts.map(Turn.init)
+    }
+
+    /// The document, with a name missing and a task without anyone: what the app asks for.
+    @MainActor
+    static func document(language: String) async throws -> (document: Transcription, audio: URL) {
+        let (audio, segments) = try await make(language: language)
+        let isSpanish = language == "es"
+        let time = { (turn: Int) in segments[turn].startTime }
+        var document = Transcription(
+            title: TXL.t("wizard.sample.name", "Conversación de ejemplo"), text: segments.map(\.text).joined(separator: " "), language: language,
+            duration: segments.last?.endTime ?? 0, segments: segments, speakerNames: isSpanish ? ["0": "Marta", "1": "Luis"] : ["0": "Martha", "1": "Lewis"])
+        document.guests = [isSpanish ? "Ana" : "Ann"]
+        let sections = NotesTemplate.builtIn[0].sections
+        let third = TXL.f("speaker.default", "Hablante %d", 3)
+        document.meetingNotes = MeetingNotes(
+            template: "meeting",
+            summary: isSpanish ? "El equipo lanza el lunes. Falta la página de precios y avisar a los clientes."
+                : "The team launches on Monday. The pricing page is missing, and the customers have to be told.",
+            sections: [
+                .init(title: sections[0], items: [.init(text: isSpanish ? "Se lanza el lunes" : "The launch is on Monday", person: nil, time: time(3))]),
+                .init(title: sections[1], items: [
+                    .init(text: isSpanish ? "Terminar la página de precios" : "Finish the pricing page", person: isSpanish ? "Luis" : "Lewis", time: time(1)),
+                    .init(text: isSpanish ? "Pasarle los textos a Luis esta tarde" : "Send the texts to Lewis this afternoon", person: third, time: time(2)),
+                    .init(text: isSpanish ? "Escribir a los clientes mañana" : "Write to the customers tomorrow", person: nil, time: time(6)),
+                ]),
+                .init(title: sections[2], items: []),
+            ])
+        return (document, audio)
+    }
+
+    /// Saves it in the history and opens it by its summary.
+    @MainActor
+    static func open() async throws {
+        let language = TXL.locale.language.languageCode?.identifier == "es" ? "es" : "en"
+        var (document, audio) = try await document(language: language)
+        defer { try? FileManager.default.removeItem(at: audio) }
+        document.sourceURL = TranscriptionStorage.shared.persistAudioFile(from: audio, for: document.id)
+        TranscriptionStorage.shared.saveTranscription(document)
+        LibraryStore.shared.didSave(document)
+        WorkspaceState.shared.open(document: document.id)
+        WorkspaceState.shared.showInspector(tab: .ai)
     }
 
     @MainActor
-    static func make(language: String) async throws -> URL {
-        let voices = pair(language: language)
+    static func make(language: String) async throws -> (audio: URL, segments: [TranscriptionSegment]) {
+        let voices = cast(language: language)
         guard !voices.isEmpty else { throw Failure.noVoice }
         var sound: [Float] = []
-        for (index, text) in turns(language: language).enumerated() {
-            let utterance = AVSpeechUtterance(string: text)
-            utterance.voice = voices[index % voices.count]
-            // With one voice, the other speaker is the same one, lower.
-            if voices.count == 1, index % 2 == 1 { utterance.pitchMultiplier = 0.7 }
-            sound += try await speak(utterance)
-            sound += [Float](repeating: 0, count: Int(sampleRate * 0.35))
+        var segments: [TranscriptionSegment] = []
+        let turns = turns(language: language)
+        // All at once: one after another takes several seconds.
+        let sounds = try await withThrowingTaskGroup(of: (Int, [Float]).self) { group in
+            for (index, turn) in turns.enumerated() {
+                group.addTask { @MainActor in
+                    let utterance = AVSpeechUtterance(string: turn.text)
+                    utterance.voice = voices[turn.speaker % voices.count]
+                    // Who has the voice of another one speaks higher or lower.
+                    if turn.speaker >= voices.count { utterance.pitchMultiplier = turn.speaker == 1 ? 0.7 : 1.35 }
+                    return (index, try await speak(utterance))
+                }
+            }
+            return try await group.reduce(into: [Int: [Float]]()) { $0[$1.0] = $1.1 }
         }
-        return try write(sound)
+        for (index, turn) in turns.enumerated() {
+            let start = Double(sound.count) / sampleRate
+            sound += sounds[index] ?? []
+            segments.append(TranscriptionSegment(startTime: start, endTime: Double(sound.count) / sampleRate, text: turn.text, speaker: turn.speaker))
+            sound += [Float](repeating: 0, count: Int(sampleRate * pause))
+        }
+        return (try write(sound), segments)
     }
 
     /// Eloquence voices do not say their gender.
     private static let men = ["Reed", "Eddy", "Rocko"]
 
-    /// A man and a woman. Two Eloquence voices sound alike and the app would hear one person, so the woman is another one.
-    private static func pair(language: String) -> [AVSpeechSynthesisVoice] {
+    /// A woman, a man and a third one, each with a different voice if there are enough.
+    private static func cast(language: String) -> [AVSpeechSynthesisVoice] {
         let country = language == "es" ? "es-ES" : "en-US"
         func rank(_ voice: AVSpeechSynthesisVoice) -> (Int, Int) { (voice.language == country ? 0 : 1, -voice.quality.rawValue) }
         let voices = AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.hasPrefix(language) && !$0.voiceTraits.contains(.isNoveltyVoice) }
             .sorted { rank($0) < rank($1) }
-        let man = voices.first { voice in voice.gender == .male || men.contains { voice.identifier.contains($0) } }
         let woman = voices.first { $0.gender == .female }
-        let pair = [man, woman].compactMap { $0 }
-        return pair.isEmpty ? Array(voices.prefix(1)) : pair
+        let man = voices.first { voice in voice.gender == .male || men.contains { voice.identifier.contains($0) } }
+        let known = [woman, man].compactMap { $0 }
+        let other = voices.first { voice in !known.contains { $0.name == voice.name } && voice.gender == .female }
+            ?? voices.first { voice in !known.contains { $0.name == voice.name } }
+        return (known + [other].compactMap { $0 }).nonEmpty ?? Array(voices.prefix(1))
+    }
+
+    /// What a voice has said until now. The system gives it in another thread.
+    private final class Speech: @unchecked Sendable {
+        private let lock = NSLock()
+        private var sound: [Float] = []
+        private var lastPart = Date()
+        private var hasEnded = false
+
+        /// - Parameter part: nil when there is no more
+        func add(_ part: [Float]?) {
+            lock.withLock {
+                sound += part ?? []
+                lastPart = Date()
+                hasEnded = hasEnded || part == nil
+            }
+        }
+
+        /// The whole sentence, once it has ended. The system does not always say so, and then a silence tells it.
+        func whole() -> [Float]? {
+            lock.withLock { hasEnded || (!sound.isEmpty && Date().timeIntervalSince(lastPart) > 1) ? sound : nil }
+        }
     }
 
     @MainActor
     private static func speak(_ utterance: AVSpeechUtterance) async throws -> [Float] {
-        let synthesizer = AVSpeechSynthesizer()
-        let stream = AsyncStream<[Float]> { continuation in
-            synthesizer.write(utterance) { buffer in
-                guard let buffer = buffer as? AVAudioPCMBuffer, buffer.frameLength > 0 else { return continuation.finish() }
-                continuation.yield(samples(of: buffer))
-            }
-            // The system does not always say that it has ended.
-            DispatchQueue.global().asyncAfter(deadline: .now() + 15) { continuation.finish() }
+        let synthesizer = AVSpeechSynthesizer(), speech = Speech(), started = Date()
+        synthesizer.write(utterance) { buffer in
+            guard let buffer = buffer as? AVAudioPCMBuffer, buffer.frameLength > 0 else { return speech.add(nil) }
+            speech.add(samples(of: buffer))
         }
-        var sound: [Float] = []
-        for await part in stream { sound += part }
-        withExtendedLifetime(synthesizer) {}
-        guard !sound.isEmpty else { throw Failure.noSound }
-        return sound
+        defer { withExtendedLifetime(synthesizer) {} }
+        while Date().timeIntervalSince(started) < 15 {
+            if let sound = speech.whole() {
+                guard !sound.isEmpty else { break }
+                return sound
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw Failure.noSound
     }
 
     /// First channel at the rate of the file, whatever the voice gives.

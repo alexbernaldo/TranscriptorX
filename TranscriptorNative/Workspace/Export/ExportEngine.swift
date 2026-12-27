@@ -98,15 +98,17 @@ struct ExportKindOptions: Codable, Equatable {
     var showEndTimestamp = false
     var fps = 25
     var paragraphBreaks = true
+    var includeSummary = true
 
     enum Option {
-        case style, grouping, speakerNames, favoritesOnly, timestamps, milliseconds, endTimestamp, fps, paragraphs
+        case summary, style, grouping, speakerNames, favoritesOnly, timestamps, milliseconds, endTimestamp, fps, paragraphs
     }
 
     static func available(for kind: ExportKind) -> [Option] {
         switch kind {
-        case .txt, .md: return [.style, .grouping, .speakerNames, .favoritesOnly, .timestamps, .milliseconds, .endTimestamp, .paragraphs]
-        case .docx, .html, .json, .pdf: return [.favoritesOnly]
+        case .txt, .md: return [.summary, .style, .grouping, .speakerNames, .favoritesOnly, .timestamps, .milliseconds, .endTimestamp, .paragraphs]
+        case .docx, .html, .pdf: return [.summary, .favoritesOnly]
+        case .json: return [.favoritesOnly]
         case .csv: return [.favoritesOnly, .timestamps]
         case .srt, .vtt: return [.speakerNames, .favoritesOnly]
         case .avid: return [.favoritesOnly, .fps]
@@ -115,7 +117,7 @@ struct ExportKindOptions: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case style, grouping, showSpeakerNames, favoritesOnly, includeTimestamps, useMilliseconds, showEndTimestamp, fps, paragraphBreaks
+        case style, grouping, showSpeakerNames, favoritesOnly, includeTimestamps, useMilliseconds, showEndTimestamp, fps, paragraphBreaks, includeSummary
     }
 
     init(
@@ -127,7 +129,8 @@ struct ExportKindOptions: Codable, Equatable {
         useMilliseconds: Bool = false,
         showEndTimestamp: Bool = false,
         fps: Int = 25,
-        paragraphBreaks: Bool = true
+        paragraphBreaks: Bool = true,
+        includeSummary: Bool = true
     ) {
         self.style = style
         self.grouping = grouping
@@ -138,6 +141,7 @@ struct ExportKindOptions: Codable, Equatable {
         self.showEndTimestamp = showEndTimestamp
         self.fps = fps
         self.paragraphBreaks = paragraphBreaks
+        self.includeSummary = includeSummary
     }
 
     init(from decoder: Decoder) throws {
@@ -151,6 +155,7 @@ struct ExportKindOptions: Codable, Equatable {
         self.showEndTimestamp = try container.decodeIfPresent(Bool.self, forKey: .showEndTimestamp) ?? false
         self.fps = try container.decodeIfPresent(Int.self, forKey: .fps) ?? 25
         self.paragraphBreaks = try container.decodeIfPresent(Bool.self, forKey: .paragraphBreaks) ?? true
+        self.includeSummary = try container.decodeIfPresent(Bool.self, forKey: .includeSummary) ?? true
     }
 
     // Remembered per format (spec 6.16 «Las opciones se recuerdan para cada formato»).
@@ -176,6 +181,7 @@ struct ExportKindOptions: Codable, Equatable {
             case .favoritesOnly where favoritesOnly: parts.append(TXL.t("export.opt.favoritesOnly", "Solo favoritos"))
             case .timestamps: parts.append(includeTimestamps ? TXL.t("export.summary.timestamps", "con tiempos") : TXL.t("export.summary.noTimestamps", "sin tiempos"))
             case .speakerNames where !showSpeakerNames: parts.append(TXL.t("export.summary.noSpeakers", "sin hablantes"))
+            case .summary where !includeSummary: parts.append(TXL.t("export.summary.noSummary", "sin resumen"))
             case .fps: parts.append("\(fps) fps")
             default: break
             }
@@ -217,14 +223,20 @@ enum ExportEngine {
         docOptions.paragraphBreaks = o.paragraphBreaks
         var settingsForDoc = settings
         settingsForDoc.language = t.language
-        let document = ExportDocument.from(transcription: t, result: nil, settings: settingsForDoc,
+        var document = ExportDocument.from(transcription: t, result: nil, settings: settingsForDoc,
                                            fileName: t.title, options: docOptions)
-        guard !document.isEmpty else { throw ExportFailure.noContent }
+        // It is in the language of the recording, not in the one of a translation.
+        if o.includeSummary, targetLang == nil, ExportKindOptions.available(for: kind).contains(.summary) { document.summary = SummaryOutline(of: t) }
+        guard !document.isEmpty || !document.summary.isEmpty else { throw ExportFailure.noContent }
         if kind.needsTimedSegments && document.segments.isEmpty { throw ExportFailure.noTimedSegments }
 
         switch kind {
-        case .txt, .md:
-            return Data(document.styledText(options: docOptions).utf8)
+        case .txt:
+            return Data(document.summary.text(before: document.styledText(options: docOptions)).utf8)
+        case .md:
+            let text = document.styledText(options: docOptions)
+            guard !document.summary.isEmpty else { return Data(text.utf8) }
+            return Data("\(NotesMarkdown.text(of: t))\n## \(SummaryOutline.transcript)\n\n\(text)".utf8)
         case .srt, .vtt:
             var segments = (t.segments ?? []).filter { !$0.isDeleted }
             if o.favoritesOnly { segments = segments.filter(\.isFavorite) }

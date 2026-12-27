@@ -74,12 +74,27 @@ final class DocumentEditor: ObservableObject {
     @Published private(set) var estimatedStarts: Set<UUID> = []
     /// Segments whose last save failed (error icon in the margin).
     @Published private(set) var failedSaves: Set<UUID> = []
+    private var underlining: Task<Void, Never>?
     /// Timestamp that flashes once after applying new times.
     @Published private(set) var flashTimestamp: UUID?
+    /// The sentence of a mark, underlined for a moment to see where it is.
+    @Published private(set) var underlined: UUID?
     /// Scroll requests for the view (segment id + anchor).
     @Published var scrollRequest: ScrollRequest?
     @Published private(set) var selectedSpeaker: Int?
     @Published private(set) var isListeningToVoices = false
+    /// «¿Quién es quién?» is open.
+    @Published var isNaming = false
+    /// How much is done of separating the voices again; nil when it is not being done.
+    @Published private(set) var separation: Double?
+    private var separating: Task<Void, Never>?
+    /// More pieces that sound like the person that the user has just put in one.
+    @Published private(set) var similarPieces: SimilarPieces?
+
+    struct SimilarPieces: Equatable {
+        let speaker: Int
+        let ids: Set<UUID>
+    }
     /// The other version (clean or literal) is being transcribed.
     @Published private(set) var isTranscribingAlternate = false
 
@@ -308,6 +323,31 @@ final class DocumentEditor: ObservableObject {
         scrollRequest = ScrollRequest(id: next.id, anchor: .center, animated: true)
     }
 
+    func go(toMark time: TimeInterval) {
+        playback.seek(to: time)
+        guard let index = document.segmentIndex(at: time), let id = document.segments?[index].id else { return }
+        if !visible.contains(where: { $0.id == id }) { favoritesOnly = false }
+        scrollRequest = ScrollRequest(id: id, anchor: UnitPoint(x: 0.5, y: 0.35), animated: true)
+        underlined = nil
+        underlining?.cancel()
+        underlining = Task { [weak self] in
+            // When the text has arrived.
+            try? await Task.sleep(for: .seconds(0.35))
+            guard !Task.isCancelled else { return }
+            self?.underlined = id
+            try? await Task.sleep(for: .seconds(0.5))
+            if !Task.isCancelled { self?.underlined = nil }
+        }
+    }
+
+    func remove(mark: TimeInterval) {
+        mutate(actionName: TXL.t("marks.remove", "Quitar la marca")) { doc in
+            doc.marks?.removeAll { $0 == mark }
+            guard let index = doc.segmentIndex(at: mark), !(doc.marks ?? []).contains(where: { doc.segmentIndex(at: $0) == index }) else { return }
+            doc.segments?[index].isFavorite = false
+        }
+    }
+
     func turnLabel(at time: TimeInterval) -> TurnMapLabel? {
         let clock = TXFormat.timestamp(time, documentDuration: documentDuration)
         if turnMarks.gaps.contains(where: { $0.contains(time) }) {
@@ -491,6 +531,13 @@ final class DocumentEditor: ObservableObject {
     }
 
     func setSpeaker(_ speaker: Int, for ids: Set<UUID>) {
+        let old = Set((document.segments ?? []).filter { ids.contains($0.id) }.map(\.speaker))
+        changeSpeaker(to: speaker, for: ids)
+        similarPieces = nil
+        if old.count == 1, let old = old.first ?? nil, old != speaker { lookForSimilar(to: speaker, among: old, corrected: ids) }
+    }
+
+    private func changeSpeaker(to speaker: Int, for ids: Set<UUID>) {
         mutate(actionName: TXL.t("undo.speaker", "Cambiar hablante")) { doc in
             for i in doc.segments!.indices where ids.contains(doc.segments![i].id) {
                 doc.segments![i].speaker = speaker
@@ -498,17 +545,154 @@ final class DocumentEditor: ObservableObject {
         }
     }
 
+    // MARK: More pieces of the same person
+
+    private func lookForSimilar(to speaker: Int, among old: Int, corrected ids: Set<UUID>) {
+        guard hasAudio, let audio = document.sourceURL, let segments = document.segments else { return }
+        Task {
+            do {
+                let found = try await VoiceCorrection.similar(to: speaker, among: old, corrected: ids, in: segments, audio: audio)
+                // The user may have changed something else meanwhile.
+                let still = Set((document.segments ?? []).filter { found.contains($0.id) && $0.speaker == old && !$0.isDeleted }.map(\.id))
+                if !still.isEmpty { similarPieces = SimilarPieces(speaker: speaker, ids: still) }
+            } catch {
+                AppLogger.shared.logError(error, context: "Similar pieces", category: .app)
+            }
+        }
+    }
+
+    func correctSimilar() {
+        guard let similarPieces else { return }
+        changeSpeaker(to: similarPieces.speaker, for: similarPieces.ids)
+        self.similarPieces = nil
+    }
+
+    /// Takes the reader to the first one, to check it.
+    func showSimilar() {
+        guard let similarPieces, let first = visible.first(where: { similarPieces.ids.contains($0.id) }) else { return }
+        select(first.id)
+        selection = similarPieces.ids
+        scrollRequest = ScrollRequest(id: first.id, anchor: .center, animated: false)
+    }
+
+    func dismissSimilar() { similarPieces = nil }
+
+    // MARK: Separate the voices again
+
+    /// Whether the voices of this document can be told apart.
+    var canSeparateVoices: Bool { hasAudio && hasSegments }
+
+    /// Hears the recording again to say who speaks. The names stay with their voices.
+    func separateVoices(count: Int?) {
+        guard separation == nil, let audio = document.sourceURL else { return }
+        separation = 0
+        separating = Task {
+            defer { (separation, separating) = (nil, nil) }
+            do {
+                let samples = try await Task.detached(priority: .userInitiated) { try AudioLoader.samples(from: audio) }.value
+                let turns = try await SpeakerDiarizationService.shared.diarize(samples, speakers: count) { progress in
+                    guard case .analysing(let fraction?) = progress else { return }
+                    Task { @MainActor [weak self] in if self?.separation != nil { self?.separation = fraction } }
+                }
+                try Task.checkCancellation()
+                put(turns, isCounted: count != nil)
+            } catch is CancellationError {
+            } catch {
+                AppLogger.shared.logError(error, context: "Voices not separated", category: .transcription)
+                WorkspaceState.shared.showToast(ToastItem(icon: .error, text: error.localizedDescription, duration: 8))
+            }
+        }
+    }
+
+    func stopSeparating() { separating?.cancel() }
+
+    private func put(_ turns: [SpeakerTurn], isCounted: Bool) {
+        guard let old = document.segments else { return }
+        let (segments, kept) = SpeakerAssignment.keepNumbers(SpeakerAssignment.assign(old, turns: turns, isCounted: isCounted), of: old)
+        similarPieces = nil
+        selectedSpeaker = nil
+        mutate(actionName: TXL.t("undo.separateVoices", "Separar las voces")) { doc in
+            doc.segments = segments
+            let isKept = { (number: String) in Int(number).map(kept.contains) ?? false }
+            doc.speakerNames = doc.speakerNames?.filter { isKept($0.key) }
+            doc.suggestedNames = doc.suggestedNames?.filter { isKept($0.key) }
+            doc.spokenNames = doc.spokenNames?.filter { isKept($0.key) }
+            if let other = doc.alternate { doc.alternate?.segments = TranscriptVersion.copySpeakers(from: segments, to: other.segments) }
+        }
+        WorkspaceState.shared.showToast(ToastItem(icon: .success, text: TXL.n("speakers.separated", "%d persona", "%d personas", speakers.count)))
+    }
+
     // MARK: Speakers (spec 6.11)
 
     func renameSpeaker(_ index: Int, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let old = speakerName(index)
         mutate(actionName: TXL.t("undo.renameSpeaker", "Renombrar hablante")) { doc in
+            doc.renamePerson(old, to: trimmed)
             var names = doc.speakerNames ?? [:]
             if trimmed.isEmpty { names.removeValue(forKey: "\(index)") } else { names["\(index)"] = trimmed }
             doc.speakerNames = names.isEmpty ? nil : names
             doc.suggestedNames?["\(index)"] = nil
         }
         VocabularySuggestions.offer(VocabularySuggestions.terms(named: trimmed))
+        offerToRemember(index, named: trimmed)
+    }
+
+    /// All the names at once, so that one ⌘Z takes them away.
+    func nameSpeakers(_ names: [Int: String]) {
+        let new = names.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard new.contains(where: { $0.value != document.speakerNames?["\($0.key)"] ?? "" }) else { return }
+        let old = Dictionary(uniqueKeysWithValues: new.keys.map { ($0, speakerName($0)) })
+        mutate(actionName: TXL.t("undo.renameSpeakers", "Poner nombres")) { doc in
+            for (speaker, name) in new {
+                doc.renamePerson(old[speaker] ?? "", to: name)
+                var names = doc.speakerNames ?? [:]
+                names["\(speaker)"] = name.nonEmpty
+                doc.speakerNames = names.isEmpty ? nil : names
+                if !name.isEmpty { doc.suggestedNames?["\(speaker)"] = nil }
+            }
+        }
+        VocabularySuggestions.offer(new.values.flatMap(VocabularySuggestions.terms(named:)))
+    }
+
+    /// Asked once in a life: afterwards it is in Ajustes and in «¿Quién es quién?».
+    private func offerToRemember(_ speaker: Int, named name: String) {
+        let key = "voices.offered"
+        guard !name.isEmpty, !KnownVoices.isOn, !UserDefaults.standard.bool(forKey: key), hasAudio,
+              !VoiceSpans.pieces(of: speaker, in: document.segments ?? []).isEmpty else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        WorkspaceState.shared.showToast(ToastItem(
+            icon: .info, text: TXL.f("voices.offer", "¿Reconocer la voz de %@ en otras grabaciones? Se guarda solo en este Mac.", name),
+            actionTitle: TXL.t("voices.offer.accept", "Reconocer"),
+            action: { [weak self] in
+                UserDefaults.standard.set(true, forKey: KnownVoices.key)
+                self?.learnVoices()
+            }, duration: 12))
+    }
+
+    /// Names to propose for a speaker. Without a letter, only the ones that this recording suggests.
+    func nameSuggestions(for speaker: Int, typed: String, taken: Set<String>) -> [String] {
+        let own = [document.suggestedNames?["\(speaker)"]].compactMap { $0 } + (document.guests ?? [])
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let everyone = typed.isEmpty ? own : own + KnownVoices.shared.people.map(\.name) + LibraryStore.shared.peopleNames
+        let taken = Set(taken.map(KnownVoices.key))
+        var seen = Set<String>()
+        return Array(everyone.filter { name in
+            let key = KnownVoices.key(of: name)
+            guard !taken.contains(key), key != KnownVoices.key(of: typed), seen.insert(key).inserted else { return false }
+            return typed.isEmpty || name.split(separator: " ").contains {
+                $0.range(of: typed, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+            } || name.range(of: typed, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+        }.prefix(3))
+    }
+
+    /// The pieces in which a speaker is best heard: the longest one first.
+    func pieces(of speaker: Int) -> [Range<TimeInterval>] {
+        let segments = document.segments ?? []
+        let alone = VoiceSpans.pieces(of: speaker, in: segments)
+        let pieces = alone.isEmpty ? segments.filter { $0.speaker == speaker && !$0.isDeleted && $0.endTime > $0.startTime }
+            .map { $0.startTime..<min($0.endTime, $0.startTime + 6) } : alone
+        return pieces.sorted { VoiceSpans.length($0) > VoiceSpans.length($1) }
     }
 
     func mergeSpeaker(_ from: Int, into target: Int) {
@@ -524,7 +708,7 @@ final class DocumentEditor: ObservableObject {
 
     /// Clears the names given in this document (merges can be undone with ⌘Z in the session).
     func restoreSpeakerLabels() {
-        mutate(actionName: TXL.t("undo.restoreSpeakers", "Restaurar etiquetas")) { doc in
+        mutate(actionName: TXL.t("undo.restoreSpeakers", "Quitar todos los nombres")) { doc in
             doc.speakerNames = nil
         }
     }
@@ -543,12 +727,37 @@ final class DocumentEditor: ObservableObject {
     func acceptSuggestedNames(of speakers: [Int]) {
         let accepted = suggestedNames.filter { speakers.contains($0.key) }
         guard !accepted.isEmpty else { return }
+        let old = Dictionary(uniqueKeysWithValues: accepted.keys.map { ($0, speakerName($0)) })
         mutate(actionName: TXL.t("undo.renameSpeaker", "Renombrar hablante")) { doc in
             for (speaker, name) in accepted {
+                doc.renamePerson(old[speaker] ?? "", to: name)
                 doc.speakerNames = (doc.speakerNames ?? [:]).merging(["\(speaker)": name]) { $1 }
                 doc.suggestedNames?["\(speaker)"] = nil
             }
         }
+    }
+
+    /// The names that the app has put because of what is said, while the user has not changed them.
+    var spokenNames: [Int: SpokenName] {
+        var names: [Int: SpokenName] = [:]
+        for speaker in speakers {
+            if let spoken = document.spokenNames?["\(speaker)"], document.speakerNames?["\(speaker)"] == spoken.name { names[speaker] = spoken }
+        }
+        return names
+    }
+
+    func removeSpokenNames() {
+        let names = spokenNames
+        mutate(actionName: TXL.t("undo.renameSpeaker", "Renombrar hablante")) { doc in
+            for speaker in names.keys { doc.speakerNames?["\(speaker)"] = nil }
+            if doc.speakerNames?.isEmpty == true { doc.speakerNames = nil }
+        }
+    }
+
+    /// The user has seen them.
+    func keepSpokenNames() {
+        document.spokenNames = nil
+        save()
     }
 
     /// It is not that person: nothing is learnt.
@@ -574,12 +783,14 @@ final class DocumentEditor: ObservableObject {
     }
 
     /// For the names from before turning this on.
-    func learnVoices() {
+    /// - Parameter isAsked: says how it has gone
+    func learnVoices(isAsked: Bool = true) {
         guard !isListeningToVoices else { return }
         isListeningToVoices = true
         Task {
             defer { isListeningToVoices = false }
             await KnownVoices.shared.learn(document)
+            guard isAsked else { return }
             let saved = KnownVoices.shared.savedSpeakers(of: document)
             let missing = KnownVoices.names(in: document).filter { !saved.contains($0.key) }.sorted { $0.key < $1.key }.map(\.value)
             WorkspaceState.shared.showToast(missing.isEmpty
@@ -595,7 +806,7 @@ final class DocumentEditor: ObservableObject {
 
     var canLearnVoices: Bool { hasAudio && KnownVoices.shared.canLearn(document) }
 
-    private var hasAudio: Bool {
+    var hasAudio: Bool {
         document.sourceURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 
@@ -626,6 +837,26 @@ final class DocumentEditor: ObservableObject {
     func setOwnNotes(_ text: String) {
         document.ownNotes = text.isEmpty ? nil : text
         save()
+    }
+
+    /// Who has to do a task of the notes; nil leaves it without anyone.
+    func setOwner(_ person: String?, of item: UUID) {
+        mutate(actionName: TXL.t("undo.taskOwner", "Cambiar quién lo hace")) { doc in
+            guard var notes = doc.meetingNotes else { return }
+            for section in notes.sections.indices {
+                for index in notes.sections[section].items.indices where notes.sections[section].items[index].id == item {
+                    notes.sections[section].items[index].person = person
+                }
+            }
+            doc.meetingNotes = notes
+        }
+    }
+
+    /// Whoever can have a task: the ones who speak, the guests and the ones who already have one.
+    var possibleOwners: [String] {
+        let people = speakers.map(speakerName) + (document.guests ?? []) + (document.meetingNotes?.sections.flatMap(\.items).compactMap(\.person) ?? [])
+        var seen = Set<String>()
+        return people.filter { seen.insert(KnownVoices.key(of: $0)).inserted }
     }
 
     /// Takes the reader and the player to a moment.

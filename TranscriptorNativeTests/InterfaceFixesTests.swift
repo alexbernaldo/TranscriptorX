@@ -15,16 +15,22 @@ final class InterfaceFixesTests: XCTestCase {
         XCTAssertFalse(capsule.isDrawn)
     }
 
-    func testSampleConversationHasSound() async throws {
-        let url = try await SampleAudio.make(language: ProcessInfo.processInfo.environment["TX_SAMPLE_LANGUAGE"] ?? "es")
-        defer { if ProcessInfo.processInfo.environment["TX_SAMPLE"] == nil { try? FileManager.default.removeItem(at: url) } }
-        let file = try AVAudioFile(forReading: url)
-        let duration = Double(file.length) / file.fileFormat.sampleRate
-        XCTAssertGreaterThan(duration, 12)
-        XCTAssertLessThan(duration, 30)
-        guard let copy = ProcessInfo.processInfo.environment["TX_SAMPLE"] else { return }
-        try? FileManager.default.removeItem(atPath: copy)
-        try FileManager.default.moveItem(atPath: url.path, toPath: copy)
+    func testTheSampleIsAMeetingOfThree() async throws {
+        for language in ["es", "en"] {
+            let (document, audio) = try await SampleAudio.document(language: language)
+            defer { try? FileManager.default.removeItem(at: audio) }
+            let file = try AVAudioFile(forReading: audio)
+            let duration = Double(file.length) / file.fileFormat.sampleRate
+            XCTAssertGreaterThan(duration, 15)
+            XCTAssertLessThan(duration, 40)
+            let segments = try XCTUnwrap(document.segments)
+            XCTAssertEqual(Set(segments.compactMap(\.speaker)), [0, 1, 2])
+            XCTAssertTrue(zip(segments, segments.dropFirst()).allSatisfy { $0.endTime < $1.startTime })
+            XCTAssertEqual(try XCTUnwrap(segments.last?.endTime), duration, accuracy: 0.5)
+            let notes = try XCTUnwrap(document.meetingNotes)
+            XCTAssertEqual(notes.sections.map(\.items.count), [1, 3, 0])
+            XCTAssertEqual(notes.sections[1].items.filter { $0.person == nil }.count, 1, "a task asks who does it")
+        }
     }
 
     func testFreeingTheMemoryWaitsForTheWork() async {
