@@ -3,7 +3,8 @@
 | File | What it shows | Size |
 |---|---|---|
 | `icon.png` | Icon of the app | 256 × 256 |
-| `document-*.png` | A meeting with three speakers | 1720 px wide |
+| `wordmark-*.svg` | Name of the app, drawn | Vector |
+| `document-*.png` | A meeting with three speakers and its summary | 1720 px wide |
 | `home-*.png`, `ask-*.png` | Start screen and a question to the history | 1560 px wide |
 | `export-*.png` | Export window | 1240 px wide |
 | `playback.gif` | The words that light up with the audio | 960 px wide |

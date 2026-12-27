@@ -1,6 +1,11 @@
 <p align="center"><img src="docs/images/icon.png" alt="" width="128"></p>
 
-<h1 align="center">Transcriptor X</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/wordmark-dark.svg">
+    <img src="docs/images/wordmark-light.svg" alt="Transcriptor X" width="360">
+  </picture>
+</h1>
 
 <p align="center">
   <strong>Turn recordings into text, and dictate into any app, on your Mac.</strong><br>
@@ -20,7 +25,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/document-dark.png">
-    <img src="docs/images/document-light.png" alt="A meeting transcribed by Transcriptor X, with the names of its three speakers, the time of each sentence and how long each one spoke" width="860">
+    <img src="docs/images/document-light.png" alt="A meeting transcribed by Transcriptor X, with the names of its three speakers and, beside it, a summary with the decisions and the tasks" width="860">
   </picture>
 </p>
 
@@ -79,12 +84,13 @@ The first launch asks for the language of the app, English or Spanish, and downl
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-    <img src="docs/images/home-light.png" alt="The start screen: drag a file, paste a link or record, with the options below" width="780">
+    <img src="docs/images/home-light.png" alt="The start screen: drag a file, paste a link or record" width="780">
   </picture>
 </p>
 
 - Drag audio or video, paste a link, or record the microphone and the sound of the Mac.
-- Record a meeting with your voice and the others apart, so nothing is lost when people speak at once.
+- Record a meeting with your voice and the others apart, so you and they can speak at the same time. Two people at once in the same microphone, or both in the call, can still lose words.
+- Read the text while you record. When you stop, it is ready, and you can improve it with one more listen and undo that if you prefer the first one.
 - Tell the speakers apart, clean the text and skip the silences.
 - Add several files to the queue. If the Mac shuts down, the work can be recovered.
 
@@ -103,14 +109,16 @@ Click a word to hear it. Split and join sentences, name the speakers, search and
   </picture>
 </p>
 
-Ask a question and get an answer with the recording and the minute it comes from. The AI on your Mac can also write summaries and notes, and translate. Check what it writes: it can be wrong.
+Ask a question and get an answer with the recording and the minute it comes from. The AI can also write a summary with the decisions and tasks, and translate. Check what it writes: it can be wrong.
+
+The AI needs Apple Intelligence, on macOS 26 or later, or [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) on your Mac. Everything else works without it.
 
 ### Dictate into any app
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/dictation-dark.png">
-    <img src="docs/images/dictation-light.png" alt="The capsule of the dictation over a text field" width="720">
+    <img src="docs/images/dictation-light.png" alt="The dictation capsule over a text field" width="720">
   </picture>
 </p>
 
@@ -141,7 +149,7 @@ New installations start with three choices:
 
 Measured on an M4 Pro with 24 GB. The errors come from sentences read aloud, and real conversations have more. Quality and Best quality need macOS 15 or later.
 
-Two more models, which you download when you need them, cover other languages: Whisper hears 99, and Omnilingual more than 1,600. [All the models and how they were measured](docs/models.md).
+Two more models, which you download when you need them, cover other languages: Whisper hears 99, and Omnilingual more than 1,600. To tell the speakers apart, the app downloads another one of 203 MB the first time. [All the models and how they were measured](docs/models.md).
 
 ## Privacy
 
@@ -170,7 +178,7 @@ No. It needs Apple Silicon.
 <details>
 <summary><strong>Why does it ask for FFmpeg or yt-dlp?</strong></summary>
 
-They are optional. FFmpeg is for `.mkv`, `.webm` and `.ogg` files and some audio filters, and yt-dlp is for links. The app offers to install them with Homebrew when something needs them.
+They are optional. FFmpeg is for `.mkv`, `.webm` and `.ogg` files and some audio filters, and yt-dlp is for links. With [Homebrew](https://brew.sh), the app can install FFmpeg for you, and it gives you the command for yt-dlp.
 
 </details>
 
@@ -199,7 +207,7 @@ To uninstall it, quit the app and move it to the Trash. Delete those folders onl
 
 ## Build and contribute
 
-You need Xcode. The signing certificate is yours: create a self-signed one called `Transcriptor X Code Signing`, or build without signing as here.
+You need Xcode and the [GitHub CLI](https://cli.github.com), signed in, to download one of the tools. The signing certificate is yours: create a self-signed one called `Transcriptor X Code Signing`, or build without signing as here.
 
 ```bash
 git clone https://github.com/alexbernaldo/TranscriptorX.git
