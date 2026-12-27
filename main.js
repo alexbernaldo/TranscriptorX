@@ -1,0 +1,387 @@
+"use strict";
+
+/* ---------- The curves and the times of the presentation video (theme.ts, Wordmark.tsx and Ends.tsx) ---------- */
+
+const FPS = 30;
+const BEAT = 60 / 121.03;
+const LETTER = { every: 55, length: 620, secondStroke: 110, dotAt: 350, dotLength: 200 };
+const SYMBOL_START = 800;
+const WRITE_DELAY = (4 / FPS) * 1000;
+const MOVE_START = (Math.round(4 * BEAT * FPS) / FPS) * 1000;
+const NAME_MOVES = (20 / FPS) * 1000;
+const WINDOW_RISES = (30 / FPS) * 1000;
+const CAMERA = { length: 4000, from: 1540 / 1660 };
+const OPENING_ENDS = MOVE_START + WINDOW_RISES;
+/** Where the name is written: its centre and its width, as parts of the window. */
+const WRITTEN = { wide: { y: 540 / 1080, width: 1480 / 1920 }, tall: { y: 900 / 1920, width: 1000 / 1080 } };
+const DOCK_SCROLL = 0.24;
+
+/** The same curve as `cubic-bezier` in CSS. */
+const bezier = (x1, y1, x2, y2) => {
+  const at = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  return (x) => {
+    if (x <= 0 || x >= 1) return Math.min(Math.max(x, 0), 1);
+    let low = 0, high = 1;
+    for (let step = 0; step < 24; step++) {
+      const middle = (low + high) / 2;
+      if (at(x1, x2, middle) < x) low = middle; else high = middle;
+    }
+    return at(y1, y2, (low + high) / 2);
+  };
+};
+const ENTER = bezier(0.23, 1, 0.32, 1);
+const DRAW = bezier(0.77, 0, 0.175, 1);
+const SETTLE = bezier(0.2, 0, 0, 1);
+const GLIDE = bezier(0.45, 0, 0.15, 1);
+
+const progress = (now, start, end, curve) => curve((now - start) / (end - start));
+const mix = (a, b, t) => a + (b - a) * t;
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+/* ---------- The name: written, moved to its place and, with the scroll, to the bar ---------- */
+
+const name = $("name"), slot = $("name-slot"), dock = $("dock"), appWindow = $("window"), bar = document.querySelector(".bar");
+
+/** Each stroke of the name with the time at which it starts and ends. */
+const strokes = [];
+name.querySelectorAll("[data-letter]").forEach((letter, index) => {
+  letter.querySelectorAll("path").forEach((path, order) => {
+    const start = index * LETTER.every;
+    if (path.dataset.fragment) strokes.push({ path, start: start + LETTER.dotAt, end: start + LETTER.dotAt + LETTER.dotLength });
+    else strokes.push({ path, start: start + order * LETTER.secondStroke, end: start + order * LETTER.secondStroke + LETTER.length });
+  });
+});
+name.querySelectorAll("[data-draw]").forEach((path) => {
+  const [start, end] = path.dataset.draw.split(" ").map(Number);
+  strokes.push({ path, start: SYMBOL_START + start, end: SYMBOL_START + end });
+});
+
+// The dashes are measured as parts of each stroke.
+for (const { path } of strokes) if (!path.dataset.fragment) path.setAttribute("pathLength", 1);
+
+const write = (ms) => {
+  for (const { path, start, end } of strokes) {
+    if (path.dataset.fragment) {
+      const [from, to] = path.dataset.fragment.split(" ").map(Number), centre = (from + to) / 2;
+      const shown = progress(ms, start, end, ENTER);
+      path.style.opacity = shown * Number(path.getAttribute("opacity") ?? 1);
+      path.setAttribute("transform", `translate(${centre} ${centre}) scale(${0.4 + 0.6 * shown}) translate(${-centre} ${-centre})`);
+    } else {
+      // Before a stroke starts not even its round end shows.
+      const shown = progress(ms, start, end, DRAW);
+      path.style.display = shown > 0 ? "" : "none";
+      if (shown < 1) path.setAttribute("stroke-dasharray", `${shown} 2`); else path.removeAttribute("stroke-dasharray");
+    }
+  }
+};
+
+const places = {};
+let followed = null;
+const measure = () => {
+  const box = (element, scroll) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 + scroll, width };
+  };
+  const { clientWidth: width, clientHeight: height } = root;
+  const written = width / height < 0.9 ? WRITTEN.tall : WRITTEN.wide;
+  places.placed = box(slot, scrollY);
+  places.dock = box(dock, 0);
+  // In a very wide window the name keeps the size that it has in the video.
+  places.written = { x: width / 2, y: written.y * height, width: Math.min(written.width * width, places.placed.width * 1.37, width - 32) };
+  places.dockScroll = height * DOCK_SCROLL;
+  followed = null;
+};
+
+const put = (from, to, t) => {
+  const base = places.placed.width, width = mix(from.width, to.width, t), scale = width / base;
+  const x = mix(from.x, to.x, t) - width / 2, y = mix(from.y, to.y, t) - (width * (30.5 / 218.5)) / 2;
+  name.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+};
+
+const follow = () => {
+  const t = Math.min(Math.max(scrollY / places.dockScroll, 0), 1);
+  if (t === followed) return;
+  followed = t;
+  put(places.placed, places.dock, GLIDE(t));
+  bar.classList.toggle("docked", t === 1);
+};
+
+const showCaption = (caption) => caption.classList.add("shown");
+let opening = root.classList.contains("opening"), opened = 0;
+
+const finishOpening = () => {
+  if (!opening) return;
+  opening = false;
+  root.classList.remove("opening");
+  root.classList.add("opened");
+  write(Infinity);
+  showCaption($("hero-title"));
+  name.style.visibility = appWindow.style.transform = "";
+  followed = null;
+  follow();
+};
+
+const openingFrame = (now) => {
+  if (!opening) return;
+  opened ||= now;
+  const ms = now - opened;
+  name.style.visibility = "visible";
+  write(ms - WRITE_DELAY);
+  put(places.written, places.placed, progress(ms, MOVE_START, MOVE_START + NAME_MOVES, GLIDE));
+  const rise = mix(innerHeight + 60, 0, progress(ms, MOVE_START, MOVE_START + WINDOW_RISES, SETTLE));
+  const camera = mix(CAMERA.from, 1, progress(ms - MOVE_START, 0, WINDOW_RISES, GLIDE));
+  appWindow.style.transform = `translateY(${rise}px) scale(${camera})`;
+  if (ms >= MOVE_START + NAME_MOVES * 0.6 && root.classList.contains("opening")) {
+    root.classList.remove("opening");
+    root.classList.add("opened");
+    showCaption($("hero-title"));
+  }
+  if (ms >= OPENING_ENDS) finishOpening(); else requestAnimationFrame(openingFrame);
+};
+
+measure();
+if (opening) {
+  write(-1);
+  for (const event of ["wheel", "touchmove", "keydown", "pointerdown"]) addEventListener(event, finishOpening, { once: true, passive: true });
+  requestAnimationFrame(openingFrame);
+} else {
+  showCaption($("hero-title"));
+  follow();
+}
+// The work of the scroll is done once a frame, and only for what is seen.
+let queued = false, reading = false;
+addEventListener("scroll", () => {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    if (!opening) follow(); else if (scrollY > 4) finishOpening();
+    if (reading) read();
+  });
+}, { passive: true });
+new ResizeObserver(() => { measure(); if (!opening) follow(); }).observe(root);
+
+/* ---------- Captions ---------- */
+
+const captions = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) if (isIntersecting) { showCaption(target); captions.unobserve(target); }
+}, { rootMargin: "0px 0px -12% 0px" });
+document.querySelectorAll("h2.caption").forEach((caption) => captions.observe(caption));
+
+/* ---------- Recordings that repeat: loaded when they are near, and playing only while they are seen ---------- */
+
+const phone = matchMedia("(max-width: 700px)");
+const stills = lessMotion.matches || navigator.connection?.saveData === true;
+const NEAR = "700px 0px";
+/** The end of each recording fades into its beginning, in seconds. */
+const FADE = 0.4;
+/** The seconds of the dictation in which the keys are held. */
+const HELD = { from: 0.49, to: 3.73 };
+const loops = new Map();
+
+class Loop {
+  constructor(host) {
+    this.host = host;
+    this.eager = "eager" in host.dataset;
+    this.videos = new Map();
+    this.near = this.seen = false;
+    this.image = host.appendChild(new Image());
+    this.image.decoding = "async";
+    this.show(host.dataset.clip);
+    phone.addEventListener("change", () => {
+      this.videos.forEach((video) => this.drop(video));
+      this.videos.clear();
+      this.show(this.clip);
+    });
+    new IntersectionObserver(([entry]) => { this.near = entry.isIntersecting; this.sync(); }, { rootMargin: NEAR }).observe(host);
+    new IntersectionObserver(([entry]) => { this.seen = entry.isIntersecting; this.sync(); }, { threshold: 0.15 }).observe(host);
+  }
+
+  named(clip) { return `${clip}-${phone.matches ? "tall" : "wide"}`; }
+
+  /** Another recording. What is on the screen stays there until the new one moves, so nothing flashes. */
+  show(clip) {
+    this.clip = clip;
+    this.sync();
+  }
+
+  label() { this.image.alt = text(`clip.${this.clip}`); }
+
+  video(file) {
+    if (this.videos.has(file)) return this.videos.get(file);
+    const video = document.createElement("video");
+    video.muted = video.loop = video.playsInline = video.disableRemotePlayback = true;
+    video.tabIndex = -1;
+    video.setAttribute("aria-hidden", "true");
+    video.preload = "auto";
+    video.src = `assets/video/${file}.mp4`;
+    video.addEventListener("playing", () => { if (file === this.named(this.clip)) this.reveal(video); });
+    this.videos.set(file, video);
+    this.host.append(video);
+    return video;
+  }
+
+  reveal(video) {
+    this.videos.forEach((other) => {
+      other.classList.toggle("on", other === video);
+      if (other !== video) other.pause();
+    });
+    clearTimeout(this.timer);
+    if (this.onEnd) this.timer = setTimeout(() => { if (!video.paused) this.onEnd?.(); }, (video.duration - FADE - video.currentTime) * 1000);
+    this.onReveal?.(video);
+  }
+
+  /** Lets the browser free the memory of a video. */
+  drop(video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    video.remove();
+  }
+
+  sync() {
+    if (!this.near && !this.eager) return;
+    const file = this.named(this.clip), source = `assets/img/${file}${stills ? "-still" : ""}.webp`;
+    // Behind a video that is shown, the image only changes for who hears the page.
+    if (!this.image.src.endsWith(source)) this.image.src = source;
+    this.label();
+    if (stills) return;
+    const video = this.video(file);
+    if (this.seen && !document.hidden) {
+      if (video.paused && !video.classList.contains("on")) video.currentTime = 0;
+      video.play().catch(() => {});
+    } else {
+      this.videos.forEach((other) => other.pause());
+    }
+  }
+
+  /** The next recording of a list, so that the change does not wait for the network. */
+  prepare(clip) { if (!stills && this.near) this.video(this.named(clip)); }
+}
+
+document.querySelectorAll(".loop").forEach((host) => loops.set(host.id, new Loop(host)));
+const syncAll = () => loops.forEach((loop) => loop.sync());
+document.addEventListener("visibilitychange", syncAll);
+// A phone that saves battery does not start a video by itself: the first touch does it.
+addEventListener("pointerdown", syncAll, { once: true, passive: true });
+
+const keys = $("keys"), dictation = loops.get("dictation-loop");
+dictation.onReveal = (video) => {
+  if (dictation.watching) return;
+  dictation.watching = true;
+  const look = () => {
+    keys.classList.toggle("held", !video.paused && video.currentTime >= HELD.from && video.currentTime < HELD.to);
+    if (video.paused) dictation.watching = false; else requestAnimationFrame(look);
+  };
+  look();
+};
+
+/* ---------- Tabs, with the arrows of the keyboard ---------- */
+
+document.querySelectorAll("[data-tabs]").forEach((list) => {
+  const tabs = [...list.querySelectorAll("[role=tab]")], loop = loops.get(list.dataset.tabs);
+  const next = (step) => tabs[(tabs.findIndex((tab) => tab.tabIndex === 0) + step + tabs.length) % tabs.length];
+  const select = (tab, focus) => {
+    for (const other of tabs) { other.setAttribute("aria-selected", other === tab); other.tabIndex = other === tab ? 0 : -1; }
+    if (focus) tab.focus({ preventScroll: true });
+    if (list.scrollWidth > list.clientWidth) list.scrollTo({ left: tab.offsetLeft - 16, behavior: lessMotion.matches ? "auto" : "smooth" });
+    if (tab.dataset.text) { $("start-text").dataset.i18n = tab.dataset.text; $("start-text").textContent = text(tab.dataset.text); }
+    loop.show(tab.dataset.clip);
+    if (loop.onEnd) loop.prepare(next(1).dataset.clip);
+  };
+  /** Who chooses one wants to see that one: it repeats instead of going on. */
+  const choose = (tab, focus) => { loop.onEnd = null; select(tab, focus); };
+  list.addEventListener("click", ({ target }) => { const tab = target.closest("[role=tab]"); if (tab) choose(tab); });
+  list.addEventListener("pointerover", ({ target }) => { const tab = target.closest("[role=tab]"); if (tab) loop.prepare(tab.dataset.clip); });
+  list.addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    choose(next(step), true);
+  });
+  if ("advance" in list.dataset) loop.onEnd = () => select(next(1));
+});
+
+/* ---------- Light or dark ---------- */
+
+const compare = $("compare");
+compare.querySelector("input").addEventListener("input", ({ target }) => compare.style.setProperty("--at", `${100 - target.value}%`));
+compare.querySelector("input").style.direction = "rtl";
+
+/* ---------- Privacy: the word that is read, with the scroll ---------- */
+
+const transcript = $("transcript");
+const clock = (seconds) => `00:${String(seconds).padStart(2, "0")}`;
+let words = [], readTo = null;
+const splitWords = () => {
+  let second = 0;
+  words = [...transcript.children].flatMap((line) => {
+    const sentence = text(line.querySelector("[data-i18n]").dataset.i18n);
+    line.querySelector("time")?.remove();
+    const time = document.createElement("time");
+    time.textContent = clock(second);
+    time.setAttribute("aria-hidden", "true");
+    line.prepend(time);
+    const holder = line.querySelector("[data-i18n]");
+    holder.replaceChildren(...sentence.split(" ").flatMap((word) => {
+      const item = document.createElement("b");
+      item.textContent = word;
+      return [item, " "];
+    }));
+    second += Math.round(sentence.split(" ").length / 2.5);
+    return [...holder.children];
+  });
+  readTo = null;
+  read();
+};
+const read = () => {
+  const { top, height } = transcript.getBoundingClientRect(), line = innerHeight * 0.62;
+  const now = lessMotion.matches ? words.length : Math.floor(((line - top) / height) * words.length);
+  if (now === readTo) return;
+  readTo = now;
+  words.forEach((word, index) => { word.classList.toggle("read", index <= now); word.classList.toggle("now", index === now); });
+  for (const item of transcript.children) item.classList.toggle("on", item.querySelector(".now") !== null);
+};
+new IntersectionObserver(([entry]) => { reading = entry.isIntersecting; read(); }).observe(transcript);
+
+/* ---------- Language: English first, and the one that was chosen after that ---------- */
+
+const translate = (language) => {
+  setLanguage(language);
+  root.lang = language;
+  document.title = text("title");
+  document.querySelectorAll("[data-i18n]").forEach((item) => { item.textContent = text(item.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-label]").forEach((item) => item.setAttribute("aria-label", text(item.dataset.i18nLabel)));
+  document.querySelectorAll("[data-i18n-alt]").forEach((item) => { item.alt = text(item.dataset.i18nAlt); });
+  document.querySelectorAll("[data-lang]").forEach((button) => button.setAttribute("aria-pressed", button.dataset.lang === language));
+  const labels = [...document.querySelectorAll("thead th")].map((cell) => cell.textContent);
+  document.querySelectorAll("tbody tr").forEach((row) => [...row.cells].slice(2).forEach((cell, index) => { cell.dataset.label = labels[index + 2]; }));
+  loops.forEach((loop) => loop.label());
+  splitWords();
+  measure();
+  if (!opening) follow();
+};
+document.querySelectorAll("[data-lang]").forEach((button) => button.addEventListener("click", () => {
+  translate(button.dataset.lang);
+  try { localStorage.setItem("language", button.dataset.lang); } catch { /* The choice lasts until the page is closed. */ }
+}));
+let saved = null;
+try { saved = localStorage.getItem("language"); } catch { /* English, then. */ }
+translate(new URLSearchParams(location.search).get("lang") ?? saved ?? "en");
+
+/* ---------- The latest version. Without an answer, the links go to the one that is written in the page. ---------- */
+
+const MEGABYTE = 1e6;
+const findLatest = () => fetch("https://api.github.com/repos/alexbernaldo/TranscriptorX/releases/latest")
+  .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(`GitHub answered ${answer.status}`))))
+  .then(({ tag_name: tag, assets }) => {
+    const image = assets.find((asset) => asset.name.endsWith(".dmg"));
+    if (!image) return;
+    document.querySelectorAll("[data-download]").forEach((link) => { link.href = image.browser_download_url; });
+    document.querySelector("[data-version]").textContent = tag.replace(/^v/, "");
+    document.querySelector("[data-size]").textContent = Math.round(image.size / MEGABYTE);
+  })
+  .catch(() => {});
+(window.requestIdleCallback ?? setTimeout)(findLatest);
