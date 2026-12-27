@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/alexbernaldo/TranscriptorX/releases/latest"><img src="https://img.shields.io/github/v/release/alexbernaldo/TranscriptorX?style=for-the-badge&label=Download&color=FF5E00&logo=apple" alt="Download the latest version"></a>
+  <a href="https://github.com/alexbernaldo/TranscriptorX/releases/latest"><img src="docs/images/badge-download.svg" alt="Download the latest version"></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-14%2B-555" alt="macOS 14 or later">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-required-555" alt="Apple Silicon required">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/alexbernaldo/TranscriptorX?color=555" alt="License: Apache 2.0"></a>
+  <img src="docs/images/badge-macos.svg" alt="macOS 14 or later">
+  <img src="docs/images/badge-silicon.svg" alt="Apple Silicon required">
+  <a href="LICENSE"><img src="docs/images/badge-license.svg" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">

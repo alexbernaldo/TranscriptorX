@@ -4,6 +4,7 @@
 |---|---|---|
 | `icon.png` | Icon of the app | 256 × 256 |
 | `wordmark-*.svg` | Name of the app, drawn | Vector |
+| `badge-*.svg` | Download button and requirements. They are here because the ones of shields.io sometimes do not load | Vector |
 | `document-*.png` | A meeting with three speakers and its summary | 1720 px wide |
 | `home-*.png`, `ask-*.png` | Start screen and a question to the history | 1560 px wide |
 | `export-*.png` | Export window | 1240 px wide |
