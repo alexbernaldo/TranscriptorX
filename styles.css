@@ -80,7 +80,7 @@ h2 { font-size: clamp(2.125rem, 4.6vw, 4rem); }
 .bar-end { display: flex; justify-content: flex-end; align-items: center; gap: 0.625rem; }
 
 /* The name. Its size is the one of its place in the page: main.js only moves and scales it. */
-.name { position: absolute; z-index: 12; left: 0; top: 0; width: var(--name-fit, var(--name-w)); border-radius: 0.25rem; contain: layout style; }
+.name { position: absolute; z-index: 12; left: 0; top: 0; width: var(--name-fit, var(--name-w)); border-radius: 0.25rem; transform-origin: 0 0; will-change: transform; }
 .name svg { display: block; width: 100%; overflow: visible; fill: none; shape-rendering: geometricPrecision; }
 .js .name { position: fixed; }
 html:not(.js) .name { left: 50%; top: calc(var(--name-y) - var(--name-w) * .07); translate: -50% 0; }

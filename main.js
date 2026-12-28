@@ -10,11 +10,10 @@ const WRITE_DELAY = (4 / FPS) * 1000;
 const MOVE_START = (Math.round(4 * BEAT * FPS) / FPS) * 1000;
 const NAME_MOVES = (20 / FPS) * 1000;
 const WINDOW_RISES = (30 / FPS) * 1000;
-const CAMERA = { length: 4000, from: 1540 / 1660 };
+const CAMERA_FROM = 1540 / 1660;
 const OPENING_ENDS = MOVE_START + WINDOW_RISES;
 /** Where the name is written: its centre and its width, as parts of the window. */
 const WRITTEN = { wide: { y: 540 / 1080, width: 1480 / 1920 }, tall: { y: 900 / 1920, width: 1000 / 1080 } };
-const DOCK_SCROLL = 0.24;
 /** The size of the drawing of the name, in its own units. */
 const NAME_SIZE = { width: 218.5, height: 30.5 };
 const NAME_RATIO = NAME_SIZE.height / NAME_SIZE.width;
@@ -35,8 +34,12 @@ const bezier = (x1, y1, x2, y2) => {
 };
 const ENTER = bezier(0.23, 1, 0.32, 1);
 const DRAW = bezier(0.77, 0, 0.175, 1);
-const SETTLE = bezier(0.2, 0, 0, 1);
-const GLIDE = bezier(0.45, 0, 0.15, 1);
+/** What moves is left to the browser, which does it apart from the scroll and from this code. */
+const SETTLE = "cubic-bezier(0.2, 0, 0, 1)";
+const GLIDE = "cubic-bezier(0.45, 0, 0.15, 1)";
+/** The name leaves for the bar after these pixels of scroll, in this time. */
+const LEAVE = 12;
+const FLIGHT = 520;
 
 const progress = (now, start, end, curve) => curve((now - start) / (end - start));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -93,7 +96,6 @@ const fit = (element, property) => {
 };
 
 const places = {};
-let followed = null;
 const measure = () => {
   fit(slot, "--name-fit");
   fit(dock, "--dock-fit");
@@ -107,70 +109,113 @@ const measure = () => {
   places.dock = box(dock, 0);
   // In a very wide window the name keeps the size that it has in the video.
   places.written = { x: width / 2, y: written.y * height, width: Math.min(written.width * width, (height * 1480) / 1080, width - 32) };
-  places.dockScroll = height * DOCK_SCROLL;
-  followed = null;
 };
 
 /** At rest it falls on whole pixels of the screen. */
 const snap = (value) => Math.round(value * devicePixelRatio) / devicePixelRatio;
 
-/** The name is drawn again at its real size in every frame. Scaling what is already drawn would blur it. */
-const put = (from, to, t) => {
-  const width = mix(from.width, to.width, t), still = t === 0 || t === 1;
-  const x = mix(from.x, to.x, t) - width / 2, y = mix(from.y, to.y, t) - (width * NAME_RATIO) / 2;
+const frameAt = ({ x, y, width }, drawn) => `translate(${x - width / 2}px, ${y - (width * NAME_RATIO) / 2}px) scale(${width / drawn})`;
+
+/** The name stays in a place, drawn at its real size. */
+const rest = ({ x, y, width }) => {
   name.style.width = `${width}px`;
-  name.style.transform = `translate(${still ? snap(x) : x}px, ${still ? snap(y) : y}px)`;
+  name.style.transform = `translate(${snap(x - width / 2)}px, ${snap(y - (width * NAME_RATIO) / 2)}px)`;
+};
+
+let docked = false, flight = null;
+const home = () => (docked ? places.dock : places.placed);
+
+/** The name goes from one place to another. It is drawn once, at the larger size, so that nothing is enlarged on the way. */
+const fly = (from, to, duration, easing) => {
+  flight?.cancel();
+  const drawn = Math.max(from.width, to.width);
+  name.style.width = `${drawn}px`;
+  name.style.transform = "none";
+  const current = name.animate({ transform: [frameAt(from, drawn), frameAt(to, drawn)] }, { duration, easing, fill: "both" });
+  flight = current;
+  current.onfinish = () => {
+    if (flight !== current) return;
+    rest(home());
+    flight = null;
+    current.cancel();
+  };
+};
+
+/** Where the name is now, also in the middle of a flight. */
+const whereabouts = () => {
+  const { left, top, width, height } = name.getBoundingClientRect();
+  return { x: left + width / 2, y: top + height / 2, width };
 };
 
 const follow = () => {
-  const t = Math.min(Math.max(scrollY / places.dockScroll, 0), 1);
-  if (t === followed) return;
-  followed = t;
-  put(places.placed, places.dock, GLIDE(t));
-  bar.classList.toggle("docked", t === 1);
+  const next = scrollY > LEAVE;
+  if (next === docked) return;
+  docked = next;
+  bar.classList.toggle("docked", docked);
+  if (lessMotion.matches) rest(home()); else fly(whereabouts(), home(), FLIGHT, SETTLE);
+};
+
+/** The name goes at once to where it belongs, without a flight. */
+const settle = () => {
+  flight?.cancel();
+  flight = null;
+  docked = scrollY > LEAVE;
+  bar.classList.toggle("docked", docked);
+  rest(home());
 };
 
 const showCaption = (caption) => caption.classList.add("shown");
-let opening = root.classList.contains("opening"), opened = 0;
+let opening = root.classList.contains("opening"), opened = 0, moving = false;
+
+const reveal = () => {
+  root.classList.remove("opening");
+  root.classList.add("opened");
+  showCaption($("hero-title"));
+};
 
 const finishOpening = () => {
   if (!opening) return;
   opening = false;
-  root.classList.remove("opening");
-  root.classList.add("opened");
+  const from = whereabouts();
+  reveal();
   write(Infinity);
-  showCaption($("hero-title"));
-  name.style.visibility = appWindow.style.transform = "";
-  followed = null;
-  follow();
+  name.style.visibility = "";
+  appWindow.getAnimations().forEach((animation) => animation.finish());
+  docked = scrollY > LEAVE;
+  bar.classList.toggle("docked", docked);
+  // Who scrolls before the end sees the name go from where it is.
+  if (Math.abs(from.width - home().width) > 1) fly(from, home(), FLIGHT, SETTLE); else settle();
 };
 
 const openingFrame = (now) => {
   if (!opening) return;
-  opened ||= now;
-  const ms = now - opened;
-  name.style.visibility = "visible";
-  write(ms - WRITE_DELAY);
-  put(places.written, places.placed, progress(ms, MOVE_START, MOVE_START + NAME_MOVES, GLIDE));
-  const rise = mix(innerHeight + 60, 0, progress(ms, MOVE_START, MOVE_START + WINDOW_RISES, SETTLE));
-  const camera = mix(CAMERA.from, 1, progress(ms - MOVE_START, 0, WINDOW_RISES, GLIDE));
-  appWindow.style.transform = `translateY(${rise}px) scale(${camera})`;
-  if (ms >= MOVE_START + NAME_MOVES * 0.6 && root.classList.contains("opening")) {
-    root.classList.remove("opening");
-    root.classList.add("opened");
-    showCaption($("hero-title"));
+  if (!opened) {
+    opened = now;
+    name.style.visibility = "visible";
+    const rise = { duration: WINDOW_RISES, delay: MOVE_START, fill: "backwards" };
+    appWindow.animate({ translate: [`0 ${innerHeight + 60}px`, "0 0"] }, { ...rise, easing: SETTLE });
+    appWindow.animate({ scale: [CAMERA_FROM, 1] }, { ...rise, easing: GLIDE });
   }
+  const ms = now - opened;
+  if (ms < MOVE_START) write(ms - WRITE_DELAY);
+  else if (!moving) {
+    moving = true;
+    write(Infinity);
+    fly(places.written, places.placed, NAME_MOVES, GLIDE);
+  }
+  if (ms >= MOVE_START + NAME_MOVES * 0.6 && root.classList.contains("opening")) reveal();
   if (ms >= OPENING_ENDS) finishOpening(); else requestAnimationFrame(openingFrame);
 };
 
 measure();
 if (opening) {
   write(-1);
+  rest(places.written);
   for (const event of ["wheel", "touchmove", "keydown", "pointerdown"]) addEventListener(event, finishOpening, { once: true, passive: true });
   requestAnimationFrame(openingFrame);
 } else {
   showCaption($("hero-title"));
-  follow();
+  settle();
 }
 // The work of the scroll is done once a frame, and only for what is seen.
 let queued = false, reading = false;
@@ -183,7 +228,11 @@ addEventListener("scroll", () => {
     if (reading) read();
   });
 }, { passive: true });
-const adapt = () => { measure(); if (!opening) follow(); };
+const adapt = () => {
+  measure();
+  // A flight that is under way ends in the new place by itself.
+  if (opening && !moving) rest(places.written); else if (!opening && !flight) settle();
+};
 new ResizeObserver(adapt).observe(root);
 /** A window that goes to another screen keeps its size, but not the number of its pixels. */
 const watchScreen = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { adapt(); watchScreen(); }, { once: true });
@@ -386,8 +435,7 @@ const translate = (language) => {
   document.querySelectorAll("tbody tr").forEach((row) => [...row.cells].slice(2).forEach((cell, index) => { cell.dataset.label = labels[index + 2]; }));
   loops.forEach((loop) => loop.label());
   splitWords();
-  measure();
-  if (!opening) follow();
+  adapt();
 };
 document.querySelectorAll("[data-lang]").forEach((button) => button.addEventListener("click", () => {
   translate(button.dataset.lang);
