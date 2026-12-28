@@ -17,6 +17,11 @@
   --name-w: min(56.25vw, 100svh); --name-y: 14.815svh;
 }
 @media (max-aspect-ratio: 9/10) { :root { --name-w: 87vw; --name-y: 17.97svh; } }
+/* The name measures 218.5 units. With whole halves of a pixel for each unit, its strokes have clean edges. */
+@supports (width: round(1px, 1px)) {
+  :root { --name-w: round(min(56.25vw, 100svh), 109.25px); }
+  @media (max-aspect-ratio: 9/10) { :root { --name-w: round(down, 87vw, 54.625px); } }
+}
 
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 84px; background: var(--window); -webkit-text-size-adjust: 100%; scrollbar-color: var(--border-strong) var(--window); }
@@ -72,15 +77,15 @@ h2 { font-size: clamp(34px, 4.6vw, 64px); }
 /* Bar */
 .bar { position: fixed; z-index: 10; inset: 0 0 auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 24px; height: 60px; padding: 0 var(--gutter); background: var(--window); border-bottom: 1px solid transparent; transition: border-color 200ms linear, opacity 400ms var(--enter); }
 .bar.docked { border-color: var(--separator); }
-.dock { width: 158px; height: 22.05px; }
+.dock { width: 218.5px; height: 30.5px; }
 .bar nav { display: flex; gap: 26px; font-size: 14px; }
 .bar nav a { color: var(--text-2); text-decoration: none; padding: 8px 0; transition: color 80ms linear; }
 .bar nav a:hover { color: var(--text); }
 .bar-end { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
 
 /* The name. Its size is the one of its place in the page: main.js only moves and scales it. */
-.name { position: absolute; z-index: 12; left: 0; top: 0; width: var(--name-w); transform-origin: 0 0; border-radius: 4px; }
-.name svg { display: block; width: 100%; overflow: visible; fill: none; }
+.name { position: absolute; z-index: 12; left: 0; top: 0; width: var(--name-w); border-radius: 4px; contain: layout style; }
+.name svg { display: block; width: 100%; overflow: visible; fill: none; shape-rendering: geometricPrecision; }
 .js .name { position: fixed; }
 html:not(.js) .name { left: 50%; top: calc(var(--name-y) - var(--name-w) * .07); translate: -50% 0; }
 .opening .name { visibility: hidden; }
@@ -232,7 +237,7 @@ footer p { max-width: 34em; text-wrap: pretty; }
 @media (max-width: 700px) {
   .bar { gap: 12px; }
   .bar-end { gap: 6px; }
-  .dock { width: 128px; height: 17.9px; }
+  .dock { width: 163.875px; height: 22.875px; }
   .bar .button, .segments.small button { min-height: 36px; }
   .loop { aspect-ratio: 984 / 1090; }
   .window { border-radius: var(--r-panel); overflow: hidden; }
@@ -263,7 +268,7 @@ footer p { max-width: 34em; text-wrap: pretty; }
   tbody td:last-child { text-align: left; }
   tbody td[data-label]::before { content: attr(data-label); display: block; color: var(--text-3); font-size: 12px; line-height: 1.3; }
 }
-@media (max-width: 430px) { .bar { gap: 8px; } .bar-end { gap: 4px; } .dock { width: 112px; height: 15.6px; } .bar .button { padding: 0 10px; font-size: 13px; } .segments.small button { padding: 0 7px; } }
+@media (max-width: 430px) { .bar { gap: 8px; } .bar-end { gap: 4px; } .dock { width: 109.25px; height: 15.25px; } .bar .button { padding: 0 10px; font-size: 13px; } .segments.small button { padding: 0 7px; } }
 @media (max-width: 400px) { .segments[role="tablist"] button { padding: 0 3px; font-size: 14px; letter-spacing: -.01em; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

@@ -15,6 +15,7 @@ const OPENING_ENDS = MOVE_START + WINDOW_RISES;
 /** Where the name is written: its centre and its width, as parts of the window. */
 const WRITTEN = { wide: { y: 540 / 1080, width: 1480 / 1920 }, tall: { y: 900 / 1920, width: 1000 / 1080 } };
 const DOCK_SCROLL = 0.24;
+const NAME_RATIO = 30.5 / 218.5;
 
 /** The same curve as `cubic-bezier` in CSS. */
 const bezier = (x1, y1, x2, y2) => {
@@ -89,15 +90,20 @@ const measure = () => {
   places.placed = box(slot, scrollY);
   places.dock = box(dock, 0);
   // In a very wide window the name keeps the size that it has in the video.
-  places.written = { x: width / 2, y: written.y * height, width: Math.min(written.width * width, places.placed.width * 1.37, width - 32) };
+  places.written = { x: width / 2, y: written.y * height, width: Math.min(written.width * width, (height * 1480) / 1080, width - 32) };
   places.dockScroll = height * DOCK_SCROLL;
   followed = null;
 };
 
+/** At rest it falls on whole pixels of the screen. */
+const snap = (value) => Math.round(value * devicePixelRatio) / devicePixelRatio;
+
+/** The name is drawn again at its real size in every frame. Scaling what is already drawn would blur it. */
 const put = (from, to, t) => {
-  const base = places.placed.width, width = mix(from.width, to.width, t), scale = width / base;
-  const x = mix(from.x, to.x, t) - width / 2, y = mix(from.y, to.y, t) - (width * (30.5 / 218.5)) / 2;
-  name.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  const width = mix(from.width, to.width, t), still = t === 0 || t === 1;
+  const x = mix(from.x, to.x, t) - width / 2, y = mix(from.y, to.y, t) - (width * NAME_RATIO) / 2;
+  name.style.width = `${width}px`;
+  name.style.transform = `translate(${still ? snap(x) : x}px, ${still ? snap(y) : y}px)`;
 };
 
 const follow = () => {
