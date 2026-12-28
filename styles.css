@@ -220,6 +220,10 @@ footer a { display: inline-block; padding: 0.25rem 0; color: var(--text-2); text
 footer a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 0.1875rem; }
 footer p { max-width: 34em; text-wrap: pretty; }
 
+/* The button of Buy Me a Coffee waits for the opening, and the end of the page leaves room for it. */
+.opening #bmc-wbtn, .opening #bmc-wbtn + div { visibility: hidden !important; }
+footer { padding-bottom: calc(82px + 1.5rem); }
+
 @media (max-width: 1080px) {
   .bar nav { display: none; }
   .bar { grid-template-columns: 1fr auto; }
