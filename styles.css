@@ -20,6 +20,8 @@
 /* The name measures 218.5 units. With whole halves of a pixel for each unit, its strokes have clean edges. */
 @supports (width: round(1px, 1px)) {
   :root { --name-w: round(min(56.25vw, 100svh), 109.25px); }
+  /* A screen without extra pixels needs whole ones. */
+  @media (max-resolution: 1.4dppx) { :root { --name-w: round(min(56.25vw, 100svh), 218.5px); } }
   @media (max-aspect-ratio: 9/10) { :root { --name-w: round(down, 87vw, 54.625px); } }
 }
 
@@ -101,11 +103,12 @@ html:not(.js) .name { left: 50%; top: calc(var(--name-y) - var(--name-w) * .07);
 .rise { transition: opacity 270ms linear, transform 470ms var(--settle); }
 .opening .rise { transform: translateY(20px); }
 .opened .rise:nth-child(3) { transition-delay: 165ms; }
-.window { position: relative; width: min(1240px, 100vw - 2 * var(--gutter)); margin: clamp(28px, 4.4svh, 52px) auto 0; border-radius: 1.3% / 2.08%; box-shadow: 0 30px 80px rgb(0 0 0 / .35); }
+/* 1280 points is the real width of the window that is recorded, so its text falls on the pixels of the screen. */
+.window { position: relative; width: min(1280px, 100vw - 2 * var(--gutter)); margin: clamp(28px, 4.4svh, 52px) auto 0; border-radius: 1.3% / 2.08%; box-shadow: 0 30px 80px rgb(0 0 0 / .35); }
 .window .loop { aspect-ratio: 16 / 10; border-radius: inherit; }
 
 /* Sections */
-.wrap { width: min(1240px, 100vw - 2 * var(--gutter)); margin: var(--section) auto 0; }
+.wrap { width: min(1280px, 100vw - 2 * var(--gutter)); margin: var(--section) auto 0; }
 .stage-head { display: flex; align-items: center; justify-content: space-between; gap: 16px 48px; margin: 24px 0 24px; }
 .stage-head .lead { flex: 0 1 31em; min-height: 2.9em; display: grid; align-content: center; }
 
