@@ -15,7 +15,10 @@ const OPENING_ENDS = MOVE_START + WINDOW_RISES;
 /** Where the name is written: its centre and its width, as parts of the window. */
 const WRITTEN = { wide: { y: 540 / 1080, width: 1480 / 1920 }, tall: { y: 900 / 1920, width: 1000 / 1080 } };
 const DOCK_SCROLL = 0.24;
-const NAME_RATIO = 30.5 / 218.5;
+/** The size of the drawing of the name, in its own units. */
+const NAME_SIZE = { width: 218.5, height: 30.5 };
+const NAME_RATIO = NAME_SIZE.height / NAME_SIZE.width;
+const MOST_GROWTH = 1.12;
 
 /** The same curve as `cubic-bezier` in CSS. */
 const bezier = (x1, y1, x2, y2) => {
@@ -78,9 +81,22 @@ const write = (ms) => {
   }
 };
 
+/** The width nearest to the one of the design with which each unit of the name takes whole pixels, on any screen and with any zoom. */
+const fitWidth = (width) => {
+  const pixels = (width / NAME_SIZE.width) * devicePixelRatio;
+  const whole = Math.round(pixels) > pixels * MOST_GROWTH ? Math.floor(pixels) : Math.round(pixels);
+  return whole > 0 ? (whole / devicePixelRatio) * NAME_SIZE.width : width;
+};
+const fit = (element, property) => {
+  root.style.removeProperty(property);
+  root.style.setProperty(property, `${fitWidth(element.getBoundingClientRect().width)}px`);
+};
+
 const places = {};
 let followed = null;
 const measure = () => {
+  fit(slot, "--name-fit");
+  fit(dock, "--dock-fit");
   const box = (element, scroll) => {
     const { left, top, width, height } = element.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 + scroll, width };
@@ -167,7 +183,11 @@ addEventListener("scroll", () => {
     if (reading) read();
   });
 }, { passive: true });
-new ResizeObserver(() => { measure(); if (!opening) follow(); }).observe(root);
+const adapt = () => { measure(); if (!opening) follow(); };
+new ResizeObserver(adapt).observe(root);
+/** A window that goes to another screen keeps its size, but not the number of its pixels. */
+const watchScreen = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { adapt(); watchScreen(); }, { once: true });
+watchScreen();
 
 /* ---------- Captions ---------- */
 
@@ -202,7 +222,7 @@ class Loop {
       this.show(this.clip);
     });
     new IntersectionObserver(([entry]) => { this.near = entry.isIntersecting; this.sync(); }, { rootMargin: NEAR }).observe(host);
-    new IntersectionObserver(([entry]) => { this.seen = entry.isIntersecting; this.sync(); }, { threshold: 0.15 }).observe(host);
+    new IntersectionObserver(([entry]) => { this.seen = entry.isIntersecting; this.sync(); }, { threshold: 0.05 }).observe(host);
   }
 
   named(clip) { return `${clip}-${phone.matches ? "tall" : "wide"}`; }
