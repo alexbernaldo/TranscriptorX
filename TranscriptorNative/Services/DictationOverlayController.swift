@@ -12,7 +12,7 @@ final class DictationOverlayController {
     private var host: NSHostingView<DictationOverlay?>?
     /// Hidden, it has no content: its bars would go on moving out of sight.
     var isDrawn: Bool { host?.rootView != nil }
-    private var hiding = false
+    private var hiding: Task<Void, Never>?
     static let size = NSSize(width: 520, height: 52)
 
     func show() {
@@ -36,8 +36,9 @@ final class DictationOverlayController {
         }
         guard let panel else { return }
         position(panel)
-        if !panel.isVisible || hiding {
-            hiding = false
+        if !panel.isVisible || hiding != nil {
+            hiding?.cancel()
+            hiding = nil
             // A fresh view each time so the pop-in plays again.
             host?.rootView = DictationOverlay()
             panel.alphaValue = 1
@@ -47,20 +48,21 @@ final class DictationOverlayController {
 
     /// Fades out in 200 ms, like Handy's pill.
     func hide() {
-        guard let panel, panel.isVisible, !hiding else { return }
-        hiding = true
+        guard let panel, panel.isVisible, hiding == nil else { return }
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
+            ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.hiding else { return }
-                self.hiding = false
-                panel.orderOut(nil)
-                self.host?.rootView = nil
-                panel.alphaValue = 1
-            }
+        }
+        // It does not wait for the end of the animation: with the screen off, macOS never says it.
+        hiding = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled else { return }
+            self.hiding = nil
+            panel.orderOut(nil)
+            self.host?.rootView = nil
+            panel.alphaValue = 1
         }
     }
 

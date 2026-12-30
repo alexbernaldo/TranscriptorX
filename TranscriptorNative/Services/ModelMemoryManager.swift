@@ -72,6 +72,10 @@ final class ModelMemoryManager: ObservableObject {
 
     private var activeUseCounts: [String: Int] = [:]
 
+    func isAnyInUse(except id: String) -> Bool {
+        activeUseCounts.contains { $0.key != id && $0.value > 0 }
+    }
+
     var isAnyModelInUse: Bool {
         activeUseCounts.values.contains { $0 > 0 }
     }
@@ -85,7 +89,9 @@ final class ModelMemoryManager: ObservableObject {
     private let sleeper: (TimeInterval) async -> Void
 
     private var unregisterHooks: [() -> Void] = []
-    private var unloadHandlers: [(_ keeping: String?) async -> Void] = []
+    private var unloadHandlers: [(owner: String?, unload: (_ keeping: String?) async -> Void)] = []
+    /// Several answers in a row are about the same text: closing the AI between them would read it again.
+    private static let shortestRetentionOfTheAI: TimeInterval = 10
 
     init(
         defaults: UserDefaults = .standard,
@@ -123,8 +129,14 @@ final class ModelMemoryManager: ObservableObject {
     }
 
     /// The handler frees its models except the one it is told to keep.
-    func registerUnloadHandler(_ handler: @escaping (_ keeping: String?) async -> Void) {
-        unloadHandlers.append(handler)
+    func registerUnloadHandler(of owner: String? = nil, _ handler: @escaping (_ keeping: String?) async -> Void) {
+        unloadHandlers.append((owner, handler))
+    }
+
+    /// Frees the models of the others. The pinned one stays, except Whisper, which is too big.
+    func makeRoom(for id: String) async {
+        let pinned = pinnedModelId.flatMap { ModelCatalog.descriptor(id: $0)?.engine == .whisper ? nil : $0 }
+        for handler in unloadHandlers where handler.owner != id { await handler.unload(pinned) }
     }
 
     func setPinned(_ modelId: String?) {
@@ -156,7 +168,7 @@ final class ModelMemoryManager: ObservableObject {
         if !isAnyModelInUse {
             if freesAfterUse {
                 await unloadAll()
-            } else if retention == .immediately {
+            } else if retention == .immediately, id != QwenModel.id {
                 await unloadIdle()
             } else if retention == .never {
                 idleTimer?.cancel()
@@ -181,10 +193,11 @@ final class ModelMemoryManager: ObservableObject {
     func resetIdleTimer() {
         idleTimer?.cancel()
         idleTimer = nil
-        guard !isAnyModelInUse, retention != .never, let seconds = retention.idleSeconds else {
+        guard !isAnyModelInUse, retention != .never, var seconds = retention.idleSeconds else {
             return
         }
-        idleTimer = Task { [weak self] in
+        if activeModelId == QwenModel.id { seconds = max(seconds, Self.shortestRetentionOfTheAI) }
+        idleTimer = Task { [weak self, seconds] in
             guard let self else { return }
             await self.sleeper(seconds)
             if !Task.isCancelled {
@@ -257,7 +270,7 @@ final class ModelMemoryManager: ObservableObject {
         backgroundTimer = nil
 
         for handler in unloadHandlers {
-            await handler(modelId)
+            await handler.unload(modelId)
         }
 
         activeModelId = modelId

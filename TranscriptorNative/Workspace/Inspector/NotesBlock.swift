@@ -82,7 +82,7 @@ struct SummaryBlock: View {
             }
             if isRunning {
                 VStack(alignment: .leading, spacing: TX.Space.s8) {
-                    Text(TXL.f("ai.generating", "Generando con %@…", ai.providerName)).font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
+                    GeneratingText()
                     TXProgressLine(kind: template == nil ? .indeterminate : .determinate(ai.notesProgress[id] ?? 0))
                 }
             } else if let error = ai.failures[id]?[task] {

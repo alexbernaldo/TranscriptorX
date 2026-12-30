@@ -11,6 +11,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Ninguna descarga implícita de FluidAudio: solo «Descargar» abre la red (FluidNetworkGate).
         FluidNetworkGate.lockDown()
+        MainActor.assumeIsolated {
+            ModelMemoryManager.shared.registerUnloadHandler(of: QwenModel.id) { keeping in
+                guard keeping != QwenModel.id, await QwenServer.shared.stop() else { return }
+                // The model of dictation may have left its place to it.
+                await DictationReadiness.shared.refresh(after: .seconds(1))
+            }
+        }
         // App de barra de menús: macOS no debe terminarla por estar en segundo plano o sin ventanas.
         ProcessInfo.processInfo.disableAutomaticTermination("menu-bar app")
         ProcessInfo.processInfo.disableSuddenTermination()
@@ -183,6 +190,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let increased = level.contains(.critical) && !self.lastMemoryLevel.contains(.critical)
             guard self.lastMemoryLevel.isEmpty || increased else { return }
             self.lastMemoryLevel = level
+            Task { await ModelTurns.shared.releaseMemory() }
             MainActor.assumeIsolated {
                 WorkspaceState.shared.post(BannerItem(key: "memory", kind: .warning,
                     title: TXL.t("memory.title", "Hay poca memoria disponible en el Mac"),
@@ -271,6 +279,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { DictationManager.shared.unregisterHotKey() }   // #13
         CLIServer.shared.stop()
+        QwenServer.shared.closeAtExit()
         DocumentSaver.shared.flush()
         AppLogger.shared.log("Application terminating", category: .app)
     }

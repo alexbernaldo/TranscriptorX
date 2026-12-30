@@ -110,6 +110,9 @@ struct AskView: View {
                 .onChange(of: model.entries) { if let last = model.entries.last { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
             TXSeparator()
+            QwenChatNotice(isNeeded: !question.isEmpty || ai.availability.isMissing)
+                .frame(maxWidth: 720)
+                .padding([.horizontal, .top], TX.Space.s16)
             HStack(alignment: .bottom, spacing: TX.Space.s8) {
                 ChatField(text: $question, placeholder: TXL.t("ask.placeholder", "Pregunta algo sobre todas tus grabaciones")) {
                     model.ask(question)
@@ -203,6 +206,7 @@ private struct EntryView: View {
                 note(TXL.t("ask.searching", "Buscando…"))
             case .writing:
                 note(TXL.t("ask.writing", "Escribiendo la respuesta…"))
+                WaitingReason()
                 WaitingFragments()
             case .answered(let answer):
                 Text(answer.text).font(TX.Typography.ui).lineSpacing(5).foregroundStyle(TX.Colors.textPrimary)

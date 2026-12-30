@@ -47,6 +47,7 @@ struct SettingsEntry: Identifiable, Hashable {
             SettingsEntry(section: .text, title: TXL.t("settings.text.replacements.title", "Reemplazos"), words: TXL.t("settings.words.vocabulary", "nombres palabras siglas")),
             SettingsEntry(section: .ai, title: TXL.t("settings.ai.provider", "Proveedor por defecto"), words: TXL.t("settings.words.ai", "ollama lm studio apple intelligence resumen")),
             SettingsEntry(section: .ai, title: TXL.t("ai.summary.always", "Resumir siempre al terminar"), words: TXL.t("settings.words.ai", "ollama lm studio apple intelligence resumen")),
+            SettingsEntry(section: .ai, title: QwenModel.name, words: TXL.t("settings.words.ai", "ollama lm studio apple intelligence resumen")),
             SettingsEntry(section: .recording, title: TXL.t("settings.defaultSource", "Fuente por defecto")),
             SettingsEntry(section: .recording, title: TXL.t("settings.defaultMic", "Micrófono por defecto")),
             SettingsEntry(section: .recording, title: TXL.t("settings.recordingPanel", "Panel flotante al grabar"), words: TXL.t("settings.words.panel", "barra ventana ocultar mover")),

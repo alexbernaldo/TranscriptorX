@@ -42,7 +42,7 @@ An inspector next to the document brings:
 
 - **Speakers.** Who spoke and for how long. *Who is who* plays each voice and asks for its name. If a sentence has the wrong person, correct it and the ones that sound the same. If you turn on *Voices you know*, someone you named in one recording is suggested in the next ones. The app asks, and never puts the name by itself.
 - **Notes.** Decisions, tasks with their person, and open questions, or your own template. What you write while you record guides them. Each note leads to the moment where it is said, and a note that the text does not say is left out. A task without a person asks who does it.
-- **AI.** A suggested title, a summary, tags, and a chat with your transcript. Runs on Apple Foundation Models, Ollama or LM Studio, on your Mac. If you choose an Ollama model that works in the cloud, the app says so and sends it nothing until you allow it.
+- **AI.** A suggested title, a summary, tags, and a chat with your transcript. Runs on Apple Foundation Models, Ollama, LM Studio or Qwen 3.5, which the app can download (6.5 GB, for Macs with 16 GB of memory or more), on your Mac. If you choose an Ollama model that works in the cloud, the app says so and sends it nothing until you allow it.
 - **Translation.** Three engines: Apple's on-device Translation framework, Whisper, or your local language model. Persistent segment-based translations, bilingual view in the editor, and localized exports.
 - **Details.** Duration, model, language, options used and file information.
 

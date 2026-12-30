@@ -15,6 +15,21 @@ final class InterfaceFixesTests: XCTestCase {
         XCTAssertFalse(capsule.isDrawn)
     }
 
+    /// Someone dictates again while it goes away.
+    func testTheCapsuleThatComesBackStays() async throws {
+        let capsule = DictationOverlayController.shared
+        try XCTSkipIf(DictationPreferences.overlay == .hidden, "the capsule is off in this Mac")
+        capsule.show()
+        capsule.hide()
+        try await Task.sleep(for: .milliseconds(100))
+        capsule.show()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(capsule.isDrawn)
+        capsule.hide()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(capsule.isDrawn)
+    }
+
     func testTheSampleIsAMeetingOfThree() async throws {
         for language in ["es", "en"] {
             let (document, audio) = try await SampleAudio.document(language: language)

@@ -41,6 +41,7 @@ struct ModelsSettingsDetailView: View {
                 }
             }
             if prefs.isSimple { simple } else { everything }
+            QwenSettingsGroup()
         }
         .sheet(isPresented: $showsLicences) { ModelLicencesSheet() }
         .alert(TXL.f("models.delete.confirm", "¿Eliminar %@?", toDelete?.name ?? ""),
@@ -435,6 +436,7 @@ private struct ModelLicencesSheet: View {
                 licence("Cohere Transcribe 2.0, Cohere Transcribe 2.0 Nano", license: "Apache-2.0", author: "Cohere / FluidInference", url: URL(string: "https://www.apache.org/licenses/LICENSE-2.0"))
                 licence("Omnilingual ASR", license: "Apache-2.0", author: "Meta / mahadegg / aufklarer", url: URL(string: "https://github.com/facebookresearch/omnilingual-asr/blob/main/LICENSE"))
                 licence("VoxLingua107 ECAPA", license: "Apache-2.0", author: "SpeechBrain / ronyfadel", url: URL(string: "https://huggingface.co/speechbrain/lang-id-voxlingua107-ecapa"))
+                licence("Qwen 3.5 9B", license: "Apache-2.0", author: "Alibaba / Nace AI", url: URL(string: "https://huggingface.co/Qwen/Qwen3.5-9B"))
                 licence("Silero VAD", license: "MIT", author: "Silero Team", url: URL(string: "https://github.com/snakers4/silero-vad/blob/master/LICENSE"))
                 licence("HTDemucs", license: "MIT", author: "Meta / dexxdean", url: URL(string: "https://huggingface.co/adefossez/HTDemucs"))
                 licence(TXL.t("models.licenses.speakers", "Identificar hablantes: pyannote audio"), license: "CC-BY-4.0", author: "pyannote / FluidAudio", url: URL(string: "https://github.com/FluidInference/FluidAudio/blob/main/LICENSE"))

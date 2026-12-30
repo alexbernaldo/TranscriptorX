@@ -18,6 +18,11 @@ final class AIController: ObservableObject {
         case checking
         case available
         case unavailable(String)
+
+        var isMissing: Bool {
+            if case .unavailable = self { return true }
+            return false
+        }
     }
 
     struct ChatMessage: Identifiable, Equatable {
@@ -56,7 +61,7 @@ final class AIController: ObservableObject {
         switch provider {
         case .ollama: return ollamaModel.isEmpty ? nil : ollamaModel
         case .lmstudio: return lmStudioModel.isEmpty ? nil : lmStudioModel
-        case .appleFoundation: return nil
+        case .appleFoundation, .qwen: return nil
         }
     }
 
@@ -64,7 +69,7 @@ final class AIController: ObservableObject {
         switch provider {
         case .ollama: ollamaModel = model
         case .lmstudio: lmStudioModel = model
-        case .appleFoundation: break
+        case .appleFoundation, .qwen: break
         }
         objectWillChange.send()
     }
@@ -85,6 +90,12 @@ final class AIController: ObservableObject {
         await AISummaryService.shared.client(for: provider, model: selectedModel)
     }
 
+    /// For a phrase that is being dictated: the one of Apple instead of loading the downloaded one, which takes several gigabytes.
+    func dictationClient() async -> (any LocalLLMClient)? {
+        guard provider == .qwen else { return await readyClient() }
+        return AppleFoundationClient.isReady ? AppleFoundationClient() : nil
+    }
+
     func setCloudAllowed(_ isAllowed: Bool) {
         guard let selectedModel else { return }
         CloudPermission.set(selectedModel, isAllowed: isAllowed)
@@ -101,7 +112,18 @@ final class AIController: ObservableObject {
         case .ollama: return "Ollama"
         case .lmstudio: return "LM Studio"
         case .appleFoundation: return "Apple Foundation Models"
+        case .qwen: return QwenModel.name
         }
+    }
+
+    /// The ones that this Mac can use.
+    static var choices: [AIProviderKind] {
+        [.appleFoundation] + (QwenModel.fitsInThisMac ? [.qwen] : []) + [.ollama, .lmstudio]
+    }
+
+    /// In a list, beside the ones that need another app.
+    static func choiceName(_ kind: AIProviderKind) -> String {
+        kind == .qwen ? TXL.f("ai.qwen.choice", "%@ (en este Mac)", QwenModel.name) : name(kind)
     }
 
     static var appleModelsSupported: Bool {
@@ -125,7 +147,7 @@ final class AIController: ObservableObject {
             // One of the cloud is only used when the user chooses it.
             let first = list.first { $0.place.isThisMac }?.name
             if let current = selectedModel, !list.isEmpty, !list.contains(where: { $0.name == current }) { setModel(first ?? "") }
-            if selectedModel == nil, let first, provider != .appleFoundation { setModel(first) }
+            if selectedModel == nil, let first { setModel(first) }
             let client = await AISummaryService.shared.client(for: provider, model: selectedModel)
             if client != nil {
                 if provider == .lmstudio && list.isEmpty {
@@ -141,6 +163,8 @@ final class AIController: ObservableObject {
                     availability = .unavailable(TXL.t("ai.unavailable.lmstudio", "LM Studio no responde en este Mac. Ábrelo y vuelve a comprobar."))
                 case .appleFoundation:
                     availability = .unavailable(TXL.t("ai.unavailable.apple", "Apple Intelligence no está disponible en este Mac"))
+                case .qwen:
+                    availability = .unavailable(TXL.f("ai.unavailable.qwen", "%@ no está descargado", QwenModel.name))
                 }
             }
         }
@@ -156,10 +180,9 @@ final class AIController: ObservableObject {
     }
 
     func run(_ task: AITask, editor: DocumentEditor) {
-        let id = editor.id
-        let transcript = editor.document.text
+        let id = editor.id, document = editor.document
         // Without permission, the tab explains it.
-        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !needsPermission else { return }
+        guard !document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !needsPermission else { return }
         cancel(task, document: id)
         running[id] = task
         failures[id]?[task] = nil
@@ -177,7 +200,7 @@ final class AIController: ObservableObject {
             }
             do {
                 let kind: AISummaryService.Kind = task == .title ? .title : (task == .tags ? .tags : .longSummary)
-                let text = try await AISummaryService.shared.generate(kind, transcript: transcript, using: client)
+                let text = try await AISummaryService.shared.generate(kind, transcript: Self.transcript(of: document, for: client), language: document.language, using: client)
                 try Task.checkCancellation()
                 switch task {
                 case .title:
@@ -218,7 +241,8 @@ final class AIController: ObservableObject {
                     failures[id, default: [:]][.summary] = TXL.f("ai.failed.unavailable", "%@ no está disponible", Self.name(provider))
                     return
                 }
-                let summary = try await AISummaryService.shared.generate(.longSummary, transcript: document.text, using: client)
+                let summary = try await AISummaryService.shared.generate(
+                    .longSummary, transcript: Self.transcript(of: document, for: client), language: document.language, using: client)
                 try Task.checkCancellation()
                 DocumentSessions.shared.session(for: id)?.editor.storeAIResult(summary: summary)
             } catch {
@@ -292,9 +316,7 @@ final class AIController: ObservableObject {
             }
             do {
                 let transcript = Self.transcript(of: document, about: trimmed, limit: client.maximumText * 4 / 5)
-                let answer = try await client.chat(
-                    system: "You answer questions about a transcript. Use only its content. Answer in the user's language, concisely, without emoji.\n\nTranscript:\n\(transcript)",
-                    user: history, temperature: 0.3)
+                let answer = try await client.answer(history, about: transcript, temperature: 0.3)
                 try Task.checkCancellation()
                 self?.finishChat(id, text: answer, incomplete: false)
             } catch {
@@ -303,8 +325,19 @@ final class AIController: ObservableObject {
         }
     }
 
-    /// The whole text or, when it is too long, the parts that the question is about.
+    /// With who speaks for a model that remembers it: the notes and the chat read the same.
+    private static func transcript(of document: Transcription, for client: any LocalLLMClient) -> String {
+        client.keepsReading ? named(document) : document.text
+    }
+
+    private static func named(_ document: Transcription) -> String {
+        NotesWriter.text(of: NotesWriter.lines(of: document)).nonEmpty ?? document.text
+    }
+
+    /// The whole text, with who speaks when it fits, or the parts that the question is about.
     static func transcript(of document: Transcription, about question: String, limit: Int) -> String {
+        let named = Self.named(document)
+        guard named.count > limit else { return named }
         guard document.text.count > limit else { return document.text }
         let passages = Passage.all(of: document)
         let best = PassageRanking.best(max(1, limit / 800), for: question, vector: nil, in: passages)

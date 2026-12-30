@@ -213,7 +213,7 @@ final class ReleaseFixesTests: XCTestCase {
             func chat(system: String, user: String, temperature: Double) async throws -> String { answer }
         }
         func generate(_ answer: String) async throws -> String {
-            try await AISummaryService.shared.generate(.longSummary, transcript: "x", using: Client(answer: answer))
+            try await AISummaryService.shared.generate(.longSummary, transcript: "x", language: "es", using: Client(answer: answer))
         }
         let clean = try await generate("🎯 Objetivo\n- Cerrar ✅ la fecha\n- 3 tareas #1 ❤️")
         XCTAssertEqual(clean, "Objetivo\n- Cerrar la fecha\n- 3 tareas #1")

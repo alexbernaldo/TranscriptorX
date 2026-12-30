@@ -35,6 +35,8 @@ final class DictationReadiness: ObservableObject {
             manager.setPinned(modelId)
             // The queue has priority; `onOtherModelReleased` comes back here when it ends.
             guard !manager.isAnyModelInUse else { return }
+            // Beside the downloaded AI there is no room for Whisper: it comes back when the other one is freed.
+            guard manager.activeModelId != QwenModel.id || ModelCatalog.descriptor(id: modelId)?.engine != .whisper else { return }
             let before = MemoryMeter.currentFootprintMB()
             if await prepare(modelId) { memoryMB = max(0, MemoryMeter.currentFootprintMB() - before) }
         }

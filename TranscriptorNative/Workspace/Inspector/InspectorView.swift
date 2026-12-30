@@ -298,6 +298,8 @@ struct AITab: View {
             }
             .frame(maxHeight: .infinity)
             TXSeparator()
+            QwenChatNotice(isNeeded: !question.isEmpty || ai.availability.isMissing)
+                .padding([.horizontal, .top], TX.Space.s16)
             questionField
             providerMenu
         }
@@ -315,8 +317,11 @@ struct AITab: View {
                     .foregroundStyle(TX.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(TXL.t("ai.recheck", "Volver a comprobar")) { ai.check() }
-                .buttonStyle(TXSecondaryButtonStyle(size: .small))
+            // Without it, what is missing is the download, which is below.
+            if ai.provider != .qwen {
+                Button(TXL.t("ai.recheck", "Volver a comprobar")) { ai.check() }
+                    .buttonStyle(TXSecondaryButtonStyle(size: .small))
+            }
         }
     }
 
@@ -341,8 +346,8 @@ struct AITab: View {
 
     private var providerChoice: some View {
         Menu {
-            ForEach([AIProviderKind.appleFoundation, .ollama, .lmstudio], id: \.self) { kind in
-                Toggle(AIController.name(kind), isOn: Binding(get: { ai.provider == kind }, set: { _ in ai.provider = kind }))
+            ForEach(AIController.choices, id: \.self) { kind in
+                Toggle(AIController.choiceName(kind), isOn: Binding(get: { ai.provider == kind }, set: { _ in ai.provider = kind }))
             }
             if ai.provider != .appleFoundation, !ai.models.isEmpty {
                 Section(TXL.t("ai.model", "Modelo")) {
@@ -386,8 +391,7 @@ struct AITab: View {
         Group {
             if ai.running[id] == task {
                 VStack(alignment: .leading, spacing: TX.Space.s8) {
-                    Text(TXL.f("ai.generating", "Generando con %@…", ai.providerName))
-                        .font(TX.Typography.secondary).foregroundStyle(TX.Colors.textSecondary)
+                    GeneratingText()
                     TXProgressLine(kind: .indeterminate)
                 }
             } else if let error = ai.failures[id]?[task] {
@@ -448,6 +452,7 @@ struct AITab: View {
                 .font(TX.Typography.meta)
                 .foregroundStyle(TX.Colors.textSecondary)
             if message.text.isEmpty && ai.chatRunning.contains(id) {
+                WaitingReason()
                 WaitingFragments()
             } else {
                 Text(message.text)

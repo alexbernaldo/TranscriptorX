@@ -996,9 +996,7 @@ private struct AISettings: View {
             SettingsGroup {
                 SettingsRow(label: TXL.t("settings.ai.provider", "Proveedor por defecto")) {
                     Picker("", selection: Binding(get: { ai.provider }, set: { ai.provider = $0 })) {
-                        Text(verbatim: "Apple Foundation Models").tag(AIProviderKind.appleFoundation)
-                        Text(verbatim: "Ollama").tag(AIProviderKind.ollama)
-                        Text(verbatim: "LM Studio").tag(AIProviderKind.lmstudio)
+                        ForEach(AIController.choices, id: \.self) { Text(AIController.choiceName($0)).tag($0) }
                     }
                     .labelsHidden().fixedSize()
                 }
@@ -1021,6 +1019,7 @@ private struct AISettings: View {
                 ProcessingLine(work: .ai, place: ai.place)
                 CloudPermissionNotice()
             }
+            QwenSettingsGroup()
             SettingsGroup(title: TXL.t("ai.summary", "Resumen")) {
                 SettingsRow(label: TXL.t("ai.summary.always", "Resumir siempre al terminar"),
                             help: TXL.t("ai.summary.always.help", "Cada transcripción nueva se guarda con su resumen.")) {

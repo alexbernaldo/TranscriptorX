@@ -111,7 +111,7 @@ Click a word to hear it. Split and join sentences, name the speakers, search and
 
 Ask a question and get an answer with the recording and the minute it comes from. The AI can also write a summary with the decisions and tasks, and translate. Check what it writes: it can be wrong.
 
-The AI needs Apple Intelligence, on macOS 26 or later, or [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) on your Mac. Everything else works without it.
+The AI needs Apple Intelligence, on macOS 26 or later, [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) on your Mac, or Qwen 3.5, which the app downloads if you ask for it: 6.5 GB, for Macs with 16 GB of memory or more. Everything else works without it.
 
 ### Dictate into any app
 

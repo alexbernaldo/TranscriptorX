@@ -32,6 +32,9 @@ final class AISummaryService: ObservableObject {
         case .appleFoundation:
             let c = AppleFoundationClient()
             return await c.isAvailable() ? c : nil
+        case .qwen:
+            let c = QwenClient()
+            return await c.isAvailable() ? c : nil
         }
     }
 
@@ -47,21 +50,24 @@ final class AISummaryService: ObservableObject {
             guard let (data, _) = try? await URLSession.shared.data(for: req),
                   let models = try? JSONDecoder().decode(Models.self, from: data) else { return [] }
             return models.data.map { AIModel(name: $0.id, place: .thisMac) }
-        case .appleFoundation:
+        case .appleFoundation, .qwen:
             return []
         }
     }
 
     /// Runs a task and returns the text without writing to storage (the caller decides).
-    func generate(_ kind: Kind, transcript: String, using client: any LocalLLMClient) async throws -> String {
-        try await answer(kind, transcript: transcript, using: client).withoutEmoji
+    func generate(_ kind: Kind, transcript: String, language: String, using client: any LocalLLMClient) async throws -> String {
+        try await answer(kind, transcript: transcript, language: language, using: client).withoutEmoji
     }
 
-    private func answer(_ kind: Kind, transcript: String, using client: any LocalLLMClient) async throws -> String {
+    private func answer(_ kind: Kind, transcript: String, language: String, using client: any LocalLLMClient) async throws -> String {
+        func ask(_ text: String) async throws -> String {
+            let (task, request) = Self.prompt(for: kind, language: language)
+            return try await client.ask(task, request: request, about: text, temperature: 0.2)
+        }
         let limit = client.maximumText
         guard kind == .longSummary, transcript.count > limit else {
-            let (system, user) = prompt(for: kind, transcript: String(transcript.prefix(limit)))
-            return try await client.chat(system: system, user: user, temperature: 0.2)
+            return try await ask(String(transcript.prefix(limit)))
         }
         // Part by part, until what is left can be read at once.
         var text = transcript
@@ -69,14 +75,12 @@ final class AISummaryService: ObservableObject {
             var partials: [String] = []
             for (index, part) in Self.parts(of: text, limit: limit).enumerated() {
                 try Task.checkCancellation()
-                let (system, user) = prompt(for: .longSummary, transcript: part)
-                let partial = try await client.chat(system: system, user: user, temperature: 0.2)
+                let partial = try await ask(part)
                 partials.append("Part \(index + 1): " + partial.prefix(limit / 4))
             }
             text = partials.joined(separator: "\n\n")
         }
-        let (system, user) = prompt(for: .longSummary, transcript: text)
-        return try await client.chat(system: system, user: user, temperature: 0.2)
+        return try await ask(text)
     }
 
     /// Cut at a space, so no word is lost.
@@ -92,20 +96,21 @@ final class AISummaryService: ObservableObject {
         return rest.isEmpty ? parts : parts + [String(rest)]
     }
 
-    func prompt(for kind: Kind, transcript: String) -> (system: String, user: String) {
+    /// What the AI has to do, and how it is asked for. The language is said: a small AI answers in the one of the instructions.
+    nonisolated static func prompt(for kind: Kind, language: String) -> (task: String, request: String) {
+        let language = NotesWriter.name(of: language)
         switch kind {
         case .title:
-            return ("You name transcripts. No quotes, colons, subtitles or emoji. Max 8 words.",
-                    "Title this transcript:\n\n\(transcript)")
+            return ("You name transcripts in \(language). No quotes, colons, subtitles or emoji. Max 8 words.", "Title this transcript")
         case .shortSummary:
-            return ("You summarize transcripts in 20 words or fewer, one sentence, no preamble, no emoji.",
-                    "Summarize:\n\n\(transcript)")
+            return ("You summarize transcripts in \(language), in 20 words or fewer, one sentence, no preamble, no emoji.", "Summarize")
         case .longSummary:
-            return ("You write clear, structured summaries with bullet points and section headings when useful. No emoji.",
-                    "Summarize the following transcript concisely:\n\n\(transcript)")
+            return ("""
+                You write clear, structured summaries in \(language), with bullet points and section headings when useful. No emoji. \
+                Use only what the transcript says. When something is corrected or settled later, write only the last version.
+                """, "Summarize the following transcript concisely")
         case .tags:
-            return ("You extract 3-6 single-word or short topic tags, comma separated, lowercase, no hashtags, no emoji.",
-                    "Tags for:\n\n\(transcript)")
+            return ("You extract 3-6 single-word or short topic tags in \(language), comma separated, lowercase, no hashtags, no emoji.", "Tags for")
         }
     }
 }

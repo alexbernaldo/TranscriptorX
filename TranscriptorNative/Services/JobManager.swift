@@ -587,6 +587,8 @@ final class JobManager: ObservableObject {
 
         cancellationRequested = false
         jobs[index].markProcessing()
+        await ModelTurns.shared.beforeTranscribing()
+        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].status == .processing else { return }
         // The history keeps its own copy, and a retry downloads the link again.
         defer {
             if let downloadedFile { try? FileManager.default.removeItem(at: downloadedFile) }

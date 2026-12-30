@@ -28,6 +28,7 @@
 		C4EBBEC2342B2EE639AD9E89 /* OmnilingualEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 050C930247F8535E539DF7FB /* OmnilingualEngine.swift */; };
 		DAE2B30D0FDD98B875C37E3C /* OmnilingualModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C80D5F48293C10C853FE93C /* OmnilingualModel.swift */; };
 		439CCB2569B6306C01ADC7F0 /* RemoteModelFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3953CB96F3EAC84CE3AF4952 /* RemoteModelFiles.swift */; };
+		76A740FC65074FEA8CCDD3D7 /* ResumableDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A77D9BE21B4FB3B711CEDE /* ResumableDownload.swift */; };
 		4E5F9027C60C7123951EEE56 /* PipelinePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D53BA0D467FA6771C392826 /* PipelinePolicy.swift */; };
 		A5A7074BAC2125AD075EB2EE /* SegmentBatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = B960383A27E458391CE18CBC /* SegmentBatcher.swift */; };
 		ECBE7AC0D6D0F16D4B5BFBE5 /* JobWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = C52129BBA353955EEE845A43 /* JobWorkspace.swift */; };
@@ -70,6 +71,7 @@
 		9BDD1C6D1E55CB32203C2027 /* VoiceIsolationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223C9D25718C25FECBED1807 /* VoiceIsolationModel.swift */; };
 		6C9E1C79A18B954F84653467 /* VoiceIsolator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C7EEF634F3C608E333D830C /* VoiceIsolator.swift */; };
 		EA6384302F2AB40300FC5152 /* deep-filter in Resources */ = {isa = PBXBuildFile; fileRef = EA6384312F2AB40300FC5152 /* deep-filter */; };
+		3F4563BFC600445BB7F01993 /* kapitsa in Resources */ = {isa = PBXBuildFile; fileRef = 7FB1BBEB9AA54E77A05B76BC /* kapitsa */; };
 		EA7000000000000001 /* FileInputService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7000000000000002 /* FileInputService.swift */; };
 		EA7100000000000001 /* CLIProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7100000000000003 /* CLIProtocol.swift */; };
 		EA7100000000000002 /* CLIServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7100000000000004 /* CLIServer.swift */; };
@@ -78,6 +80,11 @@
 		EA7500000000000001 /* LocalLLMClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7500000000000002 /* LocalLLMClient.swift */; };
 		EA7600000000000001 /* AISummaryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7600000000000002 /* AISummaryService.swift */; };
 		B46271BEA841C144DC34AA28 /* NotesWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16CEED175719A41D47776C63 /* NotesWriter.swift */; };
+		FB087DFF212B4B328DA8E08C /* ModelTurns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D44507B01114BDBA35AD500 /* ModelTurns.swift */; };
+		77471197069D4433A224B610 /* QwenServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C87D46075F1E4936AFF16046 /* QwenServer.swift */; };
+		DB49CFF9031F4E2D8C28B3B6 /* QwenModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1DACA8B0DAD4614AFC79DA7 /* QwenModel.swift */; };
+		2DE84DA00A0042DC861D5CFA /* QwenDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8084A67CD5E4ED88F151FE7 /* QwenDownload.swift */; };
+		FE3396E61CAA42578690C336 /* QwenHead.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1DDCED5D49E42E4BEC2D7DC /* QwenHead.swift */; };
 		AAB05F0DA68C0D95FE47C9C3 /* ProcessingPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF36B8113DA25DBDEA23BD40 /* ProcessingPlace.swift */; };
 		EA7700000000000001 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7700000000000002 /* TranslationService.swift */; };
 		EA7300000000000002 /* AutoExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7300000000000004 /* AutoExporter.swift */; };
@@ -148,6 +155,7 @@
 		AD71391772F66B23BA7D3DA1 /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADA97ADBBF63AC07D748B6D5 /* InspectorView.swift */; };
 		AD32349E738985972C7B0EA9 /* TranslationTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADC13144D2DD7AACAE3C287C /* TranslationTab.swift */; };
 		76D8EEB23DCCDBAB3A8B1035 /* NotesBlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16D0AD7AE4AAF69B5FFC3FC1 /* NotesBlock.swift */; };
+		9EF58F24FE5C488B90BA7B3F /* QwenViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 730D193DCF204F398C57D2C3 /* QwenViews.swift */; };
 		976B31DA93F62DD2B71E18C2 /* SummaryText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FFE2D0FC440E4DA3507DA0C /* SummaryText.swift */; };
 		94173F3852F441D7AED30E03 /* WhoIsWho.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BF32EF4F9FE5E669292618 /* WhoIsWho.swift */; };
 		AD11377849BDB50F2006BD7F /* LinkSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAC21141FA6DA8C9726E773 /* LinkSheet.swift */; };
@@ -220,6 +228,8 @@
 		EA7800000000000011 /* ParagraphBreaks.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7800000000000010 /* ParagraphBreaks.swift */; };
 		EB7E5700000000002F /* ParagraphBreaksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB7E5700000000002E /* ParagraphBreaksTests.swift */; };
 		5FB782ED790E879304F4A3D6 /* NotesWriterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEC7EDCC42B3E319BB09EC3 /* NotesWriterTests.swift */; };
+		3EE8D65F2B524CC69ADE7C81 /* QwenServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08650845BF5A49A383E6F561 /* QwenServerTests.swift */; };
+		9D944DA52B144F61917AE084 /* QwenDownloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DF8BC6EB89340318A28B2E6 /* QwenDownloadTests.swift */; };
 		C5AB71B4350306B7AB7584E2 /* SummaryExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3527529564133226D8D61E30 /* SummaryExportTests.swift */; };
 		EB7E57000000000031 /* SegmentTranslationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB7E57000000000030 /* SegmentTranslationTests.swift */; };
 		EA7800000000000013 /* MeetingAudioMixer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7800000000000012 /* MeetingAudioMixer.swift */; };
@@ -364,6 +374,7 @@
 		050C930247F8535E539DF7FB /* OmnilingualEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmnilingualEngine.swift; sourceTree = "<group>"; };
 		8C80D5F48293C10C853FE93C /* OmnilingualModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmnilingualModel.swift; sourceTree = "<group>"; };
 		3953CB96F3EAC84CE3AF4952 /* RemoteModelFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteModelFiles.swift; sourceTree = "<group>"; };
+		A8A77D9BE21B4FB3B711CEDE /* ResumableDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResumableDownload.swift; sourceTree = "<group>"; };
 		1D53BA0D467FA6771C392826 /* PipelinePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelinePolicy.swift; sourceTree = "<group>"; };
 		B960383A27E458391CE18CBC /* SegmentBatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentBatcher.swift; sourceTree = "<group>"; };
 		C52129BBA353955EEE845A43 /* JobWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobWorkspace.swift; sourceTree = "<group>"; };
@@ -407,6 +418,7 @@
 		223C9D25718C25FECBED1807 /* VoiceIsolationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceIsolationModel.swift; sourceTree = "<group>"; };
 		9C7EEF634F3C608E333D830C /* VoiceIsolator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceIsolator.swift; sourceTree = "<group>"; };
 		EA6384312F2AB40300FC5152 /* deep-filter */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = "deep-filter"; sourceTree = "<group>"; };
+		7FB1BBEB9AA54E77A05B76BC /* kapitsa */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = kapitsa; sourceTree = "<group>"; };
 		EA7000000000000002 /* FileInputService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileInputService.swift; sourceTree = "<group>"; };
 		EA7100000000000003 /* CLIProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIProtocol.swift; sourceTree = "<group>"; };
 		EA7100000000000004 /* CLIServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIServer.swift; sourceTree = "<group>"; };
@@ -415,6 +427,11 @@
 		EA7500000000000002 /* LocalLLMClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLLMClient.swift; sourceTree = "<group>"; };
 		EA7600000000000002 /* AISummaryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AISummaryService.swift; sourceTree = "<group>"; };
 		16CEED175719A41D47776C63 /* NotesWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesWriter.swift; sourceTree = "<group>"; };
+		1D44507B01114BDBA35AD500 /* ModelTurns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTurns.swift; sourceTree = "<group>"; };
+		C87D46075F1E4936AFF16046 /* QwenServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenServer.swift; sourceTree = "<group>"; };
+		B1DACA8B0DAD4614AFC79DA7 /* QwenModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenModel.swift; sourceTree = "<group>"; };
+		F8084A67CD5E4ED88F151FE7 /* QwenDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenDownload.swift; sourceTree = "<group>"; };
+		F1DDCED5D49E42E4BEC2D7DC /* QwenHead.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenHead.swift; sourceTree = "<group>"; };
 		AF36B8113DA25DBDEA23BD40 /* ProcessingPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessingPlace.swift; sourceTree = "<group>"; };
 		EA7700000000000002 /* TranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationService.swift; sourceTree = "<group>"; };
 		EA7300000000000004 /* AutoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoExporter.swift; sourceTree = "<group>"; };
@@ -483,6 +500,7 @@
 		ADA97ADBBF63AC07D748B6D5 /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InspectorView.swift"; sourceTree = "<group>"; };
 		ADC13144D2DD7AACAE3C287C /* TranslationTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TranslationTab.swift"; sourceTree = "<group>"; };
 		16D0AD7AE4AAF69B5FFC3FC1 /* NotesBlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotesBlock.swift"; sourceTree = "<group>"; };
+		730D193DCF204F398C57D2C3 /* QwenViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QwenViews.swift"; sourceTree = "<group>"; };
 		5FFE2D0FC440E4DA3507DA0C /* SummaryText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SummaryText.swift"; sourceTree = "<group>"; };
 		02BF32EF4F9FE5E669292618 /* WhoIsWho.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhoIsWho.swift"; sourceTree = "<group>"; };
 		ADAC21141FA6DA8C9726E773 /* LinkSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LinkSheet.swift"; sourceTree = "<group>"; };
@@ -554,6 +572,8 @@
 		EA7800000000000010 /* ParagraphBreaks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParagraphBreaks.swift; sourceTree = "<group>"; };
 		EB7E5700000000002E /* ParagraphBreaksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParagraphBreaksTests.swift; sourceTree = "<group>"; };
 		FFEC7EDCC42B3E319BB09EC3 /* NotesWriterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesWriterTests.swift; sourceTree = "<group>"; };
+		08650845BF5A49A383E6F561 /* QwenServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenServerTests.swift; sourceTree = "<group>"; };
+		5DF8BC6EB89340318A28B2E6 /* QwenDownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenDownloadTests.swift; sourceTree = "<group>"; };
 		3527529564133226D8D61E30 /* SummaryExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryExportTests.swift; sourceTree = "<group>"; };
 		EB7E57000000000030 /* SegmentTranslationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentTranslationTests.swift; sourceTree = "<group>"; };
 		EA7800000000000012 /* MeetingAudioMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioMixer.swift; sourceTree = "<group>"; };
@@ -772,6 +792,7 @@
 				050C930247F8535E539DF7FB /* OmnilingualEngine.swift */,
 				8C80D5F48293C10C853FE93C /* OmnilingualModel.swift */,
 				3953CB96F3EAC84CE3AF4952 /* RemoteModelFiles.swift */,
+				A8A77D9BE21B4FB3B711CEDE /* ResumableDownload.swift */,
 				1D53BA0D467FA6771C392826 /* PipelinePolicy.swift */,
 				B960383A27E458391CE18CBC /* SegmentBatcher.swift */,
 				C52129BBA353955EEE845A43 /* JobWorkspace.swift */,
@@ -838,7 +859,13 @@
 				EA7500000000000002 /* LocalLLMClient.swift */,
 				EA7600000000000002 /* AISummaryService.swift */,
 				16CEED175719A41D47776C63 /* NotesWriter.swift */,
+				1D44507B01114BDBA35AD500 /* ModelTurns.swift */,
+				C87D46075F1E4936AFF16046 /* QwenServer.swift */,
+				B1DACA8B0DAD4614AFC79DA7 /* QwenModel.swift */,
+				F8084A67CD5E4ED88F151FE7 /* QwenDownload.swift */,
+				F1DDCED5D49E42E4BEC2D7DC /* QwenHead.swift */,
 				AF36B8113DA25DBDEA23BD40 /* ProcessingPlace.swift */,
+				3D0F216C5FC14EFCB29F3CB7 /* lib */,
 			);
 			path = AI;
 			sourceTree = "<group>";
@@ -927,6 +954,14 @@
 				EA6384332F2AB40500FC5152 /* lib */,
 			);
 			path = AudioEngine;
+			sourceTree = "<group>";
+		};
+		3D0F216C5FC14EFCB29F3CB7 /* lib */ = {
+			isa = PBXGroup;
+			children = (
+				7FB1BBEB9AA54E77A05B76BC /* kapitsa */,
+			);
+			path = lib;
 			sourceTree = "<group>";
 		};
 		EA6384332F2AB40500FC5152 /* lib */ = {
@@ -1100,6 +1135,7 @@
 				ADA97ADBBF63AC07D748B6D5 /* InspectorView.swift */,
 				ADC13144D2DD7AACAE3C287C /* TranslationTab.swift */,
 				16D0AD7AE4AAF69B5FFC3FC1 /* NotesBlock.swift */,
+				730D193DCF204F398C57D2C3 /* QwenViews.swift */,
 				5FFE2D0FC440E4DA3507DA0C /* SummaryText.swift */,
 				02BF32EF4F9FE5E669292618 /* WhoIsWho.swift */,
 			);
@@ -1168,6 +1204,8 @@
 				84307D9D76C642C2EE6A3737 /* DictationStyleTests.swift */,
 				EB7E5700000000002E /* ParagraphBreaksTests.swift */,
 				FFEC7EDCC42B3E319BB09EC3 /* NotesWriterTests.swift */,
+				08650845BF5A49A383E6F561 /* QwenServerTests.swift */,
+				5DF8BC6EB89340318A28B2E6 /* QwenDownloadTests.swift */,
 				3527529564133226D8D61E30 /* SummaryExportTests.swift */,
 				EB7E57000000000030 /* SegmentTranslationTests.swift */,
 				EB7E57000000000032 /* MeetingAudioMixerTests.swift */,
@@ -1364,6 +1402,7 @@
 				5CB30D45E4CF3612F32223AC /* InfoPlist.xcstrings in Resources */,
 				B69FB3D03773867EF965E3DD /* silero-vad.mlmodelc in Resources */,
 				EA6384302F2AB40300FC5152 /* deep-filter in Resources */,
+				3F4563BFC600445BB7F01993 /* kapitsa in Resources */,
 				AD2D161E2D02698B601B6270 /* TranscriptorDocument.icns in Resources */,
 				1ACBC808AA8E1D2F273AA32D /* spoken-languages.tsv in Resources */,
 				ADA11311DEF2C563F2655F3D /* AppIcon.icon in Resources */,
@@ -1419,6 +1458,7 @@
 				C4EBBEC2342B2EE639AD9E89 /* OmnilingualEngine.swift in Sources */,
 				DAE2B30D0FDD98B875C37E3C /* OmnilingualModel.swift in Sources */,
 				439CCB2569B6306C01ADC7F0 /* RemoteModelFiles.swift in Sources */,
+				76A740FC65074FEA8CCDD3D7 /* ResumableDownload.swift in Sources */,
 				4E5F9027C60C7123951EEE56 /* PipelinePolicy.swift in Sources */,
 				A5A7074BAC2125AD075EB2EE /* SegmentBatcher.swift in Sources */,
 				ECBE7AC0D6D0F16D4B5BFBE5 /* JobWorkspace.swift in Sources */,
@@ -1464,6 +1504,11 @@
 				EA7500000000000001 /* LocalLLMClient.swift in Sources */,
 				EA7600000000000001 /* AISummaryService.swift in Sources */,
 				B46271BEA841C144DC34AA28 /* NotesWriter.swift in Sources */,
+				FB087DFF212B4B328DA8E08C /* ModelTurns.swift in Sources */,
+				77471197069D4433A224B610 /* QwenServer.swift in Sources */,
+				DB49CFF9031F4E2D8C28B3B6 /* QwenModel.swift in Sources */,
+				2DE84DA00A0042DC861D5CFA /* QwenDownload.swift in Sources */,
+				FE3396E61CAA42578690C336 /* QwenHead.swift in Sources */,
 				AAB05F0DA68C0D95FE47C9C3 /* ProcessingPlace.swift in Sources */,
 				EA7700000000000001 /* TranslationService.swift in Sources */,
 				EA7300000000000002 /* AutoExporter.swift in Sources */,
@@ -1528,6 +1573,7 @@
 				AD71391772F66B23BA7D3DA1 /* InspectorView.swift in Sources */,
 				AD32349E738985972C7B0EA9 /* TranslationTab.swift in Sources */,
 				76D8EEB23DCCDBAB3A8B1035 /* NotesBlock.swift in Sources */,
+				9EF58F24FE5C488B90BA7B3F /* QwenViews.swift in Sources */,
 				976B31DA93F62DD2B71E18C2 /* SummaryText.swift in Sources */,
 				94173F3852F441D7AED30E03 /* WhoIsWho.swift in Sources */,
 				AD11377849BDB50F2006BD7F /* LinkSheet.swift in Sources */,
@@ -1634,6 +1680,8 @@
 				AFF5A157C1688A2E01E95822 /* DictationStyleTests.swift in Sources */,
 				EB7E5700000000002F /* ParagraphBreaksTests.swift in Sources */,
 				5FB782ED790E879304F4A3D6 /* NotesWriterTests.swift in Sources */,
+				3EE8D65F2B524CC69ADE7C81 /* QwenServerTests.swift in Sources */,
+				9D944DA52B144F61917AE084 /* QwenDownloadTests.swift in Sources */,
 				C5AB71B4350306B7AB7584E2 /* SummaryExportTests.swift in Sources */,
 				EB7E57000000000031 /* SegmentTranslationTests.swift in Sources */,
 				EB7E57000000000033 /* MeetingAudioMixerTests.swift in Sources */,
@@ -1794,7 +1842,7 @@
 				CODE_SIGN_IDENTITY = "Transcriptor X Code Signing";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1808,7 +1856,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 5.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.alexbernaldo.transcriptorx$(TX_IDENTIFIER_SUFFIX)";
 				PRODUCT_MODULE_NAME = TranscriptorNative;
 				PRODUCT_NAME = "Transcriptor X";
@@ -1827,7 +1875,7 @@
 				CODE_SIGN_IDENTITY = "Transcriptor X Code Signing";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1841,7 +1889,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 5.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.alexbernaldo.transcriptorx$(TX_IDENTIFIER_SUFFIX)";
 				PRODUCT_MODULE_NAME = TranscriptorNative;
 				PRODUCT_NAME = "Transcriptor X";
@@ -1873,10 +1921,10 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 5.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexbernaldo.transcriptorx.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -1890,10 +1938,10 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 5.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.alexbernaldo.transcriptorx.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;

@@ -5,7 +5,10 @@ import AppKit
 final class OnboardingState: ObservableObject {
     static let shared = OnboardingState()
 
-    enum Step: CaseIterable { case language, welcome, ready }
+    enum Step: CaseIterable { case language, welcome, ai, ready }
+
+    /// The step of the AI is only for who can download it.
+    static var steps: [Step] { Step.allCases.filter { $0 != .ai || QwenChoice.isPossible } }
 
     @Published var isShowingWizard: Bool
     @Published var step: Step = .language
@@ -30,6 +33,10 @@ final class OnboardingState: ObservableObject {
     }
 }
 
+private extension OnboardingState.Step {
+    var position: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
 /// First launch (spec 6.1) inside the main window: the language, the model and where to start. Asks for no
 /// permission. FFmpeg and yt-dlp are asked for when a file or a link needs them.
 struct WizardView: View {
@@ -38,6 +45,7 @@ struct WizardView: View {
     @ObservedObject private var downloads = ModelDownloadCenter.shared
     @ObservedObject private var storage = ModelStorageService.shared
     @ObservedObject private var prefs = TaskModelPreferences.shared
+    @ObservedObject private var qwen = QwenDownload.shared
     @State private var isPreparingSample = false
     @State private var sampleFailed = false
 
@@ -47,6 +55,7 @@ struct WizardView: View {
             switch state.step {
             case .language: language
             case .welcome: welcome
+            case .ai: ai
             case .ready: ready
             }
             buttons
@@ -63,7 +72,8 @@ struct WizardView: View {
         }
     }
 
-    private func back() { state.step = state.step == .ready ? .welcome : .language }
+    private func back() { state.step = OnboardingState.steps.last { $0.position < state.step.position } ?? .language }
+    private func goOn() { state.step = OnboardingState.steps.first { $0.position > state.step.position } ?? .ready }
 
     /// The chosen one, or what «Automático» uses.
     private var model: ModelDescriptor? {
@@ -132,6 +142,19 @@ struct WizardView: View {
         }
     }
 
+    private var ai: some View {
+        VStack(alignment: .leading, spacing: TX.Space.s24) {
+            Text(TXL.t("ai.qwen.wizard.title", "Resúmenes y preguntas con una IA en tu Mac"))
+                .txStyle(TX.Typography.display)
+                .foregroundStyle(TX.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            QwenPresentation()
+            Text(TXL.t("ai.qwen.wizard.later", "Puedes descargarla o borrarla cuando quieras en Ajustes › IA."))
+                .font(TX.Typography.secondary)
+                .foregroundStyle(TX.Colors.textSecondary)
+        }
+    }
+
     private var modelNote: String {
         guard let model else { return "" }
         let name = prefs.filesAssignment == .automatic ? TXL.f("wizard.model.uses", "Ahora usa %@.", model.displayName) + " " : ""
@@ -146,6 +169,7 @@ struct WizardView: View {
                 .txStyle(TX.Typography.display)
                 .foregroundStyle(TX.Colors.textPrimary)
             download
+            if qwen.isRunning { QwenDownloadLine(state: qwen.state) }
             VStack(spacing: 0) {
                 start("waveform", TXL.t("wizard.start.file", "Transcribir un archivo"), TXL.t("wizard.start.file.text", "Audio o vídeo de tu Mac. También puedes arrastrarlo a la ventana.")) {
                     ImportActions.chooseFiles()
@@ -239,19 +263,29 @@ struct WizardView: View {
             case .welcome:
                 backButton
                 if isDownloaded {
-                    Button(TXL.t("common.continue", "Continuar")) { state.step = .ready }
+                    Button(TXL.t("common.continue", "Continuar"), action: goOn)
                         .buttonStyle(TXPrimaryButtonStyle(size: .large))
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button(TXL.t("wizard.model.later", "Descargar más tarde")) { state.step = .ready }
+                    Button(TXL.t("wizard.model.later", "Descargar más tarde"), action: goOn)
                         .buttonStyle(TXSecondaryButtonStyle(size: .large))
                     Button(TXL.t("wizard.model.download", "Descargar y continuar")) {
                         if let model { downloads.download(model.id) }
-                        state.step = .ready
+                        goOn()
                     }
                     .buttonStyle(TXPrimaryButtonStyle(size: .large))
                     .keyboardShortcut(.defaultAction)
                 }
+            case .ai:
+                backButton
+                Button(TXL.t("ai.qwen.notNow", "Ahora no")) { QwenChoice.notNow(); goOn() }
+                    .buttonStyle(TXSecondaryButtonStyle(size: .large))
+                if AppleFoundationClient.isReady {
+                    Button(TXL.t("ai.qwen.useApple", "Usar Apple Intelligence")) { QwenChoice.useApple(); goOn() }
+                        .buttonStyle(TXSecondaryButtonStyle(size: .large))
+                }
+                Button(TXL.t("model.download", "Descargar")) { goOn(); QwenChoice.download() }
+                    .buttonStyle(TXPrimaryButtonStyle(size: .large))
             case .ready:
                 backButton
                 Button(TXL.t("wizard.finish", "Ir a la app")) { state.complete() }

@@ -24,6 +24,7 @@ GEMINI.md
 # Binario del motor de audio: se distribuye como asset del Release
 # (ver scripts/fetch_binaries.sh).
 TranscriptorNative/AudioEngine/lib/deep-filter
+TranscriptorNative/Services/AI/lib/kapitsa
 
 # Imagen de disco generada localmente (se distribuye vía Release)
 /dist/

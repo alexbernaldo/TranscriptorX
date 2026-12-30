@@ -167,6 +167,17 @@ final class InterfaceSnapshotTests: XCTestCase {
         OnboardingState.shared.step = .welcome
     }
 
+    func testDownloadableAI() async throws {
+        let states: [QwenDownload.State] = [
+            .none, .downloading(1_300_000_000), .paused(2_100_000_000), .failed(QwenDownload.NoSpace(needed: 8_900_000_000, free: 3_200_000_000).localizedDescription)]
+        for width in [300.0, 720] {
+            try await draw("qwen-\(Int(width))", VStack(alignment: .leading, spacing: TX.Space.s24) {
+                QwenOffer()
+                ForEach(states.indices, id: \.self) { QwenDownloadLine(state: states[$0]) }
+            }.padding(TX.Space.s16).background(TX.Colors.bgWindow), size: CGSize(width: width, height: 800))
+        }
+    }
+
     // MARK: Drawing
 
     private func draw(_ name: String, _ view: some View, size: CGSize = InterfaceSnapshotTests.work, settle: Double = 0.7,

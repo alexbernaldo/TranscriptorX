@@ -52,6 +52,7 @@ final class DictationManager: ObservableObject {
         case suggestion([String])
     }
     @Published var phase: Phase = .idle
+    var isWorking: Bool { [.arming, .listening, .transcribing].contains(phase) }
     private var hideTask: Task<Void, Never>?
 
     /// The shortcut is being held for a hold-to-dictate (overlay hint «Suelta para pegar»).
@@ -263,7 +264,7 @@ final class DictationManager: ObservableObject {
     private func startEditing() async {
         guard AXIsProcessTrusted() else { return show(.noAccessibility, hideAfter: 6) }
         let ai = AIController.shared
-        guard !ai.needsPermission, await ai.readyClient() != nil else {
+        guard !ai.needsPermission, await ai.dictationClient() != nil else {
             return show(.unavailable(TXL.t("edit.noAI", "Editar por voz necesita una IA. Elígela en Ajustes › IA.")), hideAfter: 4)
         }
         guard let selected = await SelectedText.read() else {
@@ -277,7 +278,7 @@ final class DictationManager: ObservableObject {
 
     private func edit(_ selected: SelectedText, as instruction: String) async {
         do {
-            guard let client = await AIController.shared.readyClient() else { throw SelectionEditor.Failure.noAnswer }
+            guard let client = await AIController.shared.dictationClient() else { throw SelectionEditor.Failure.noAnswer }
             let text = try await SelectionEditor.edit(selected.text, as: instruction, with: client)
             guard !discardTranscription else { return }
             lastText = text
@@ -519,7 +520,7 @@ final class DictationManager: ObservableObject {
             } else {
                 let cleanedText = text
                 if let style {
-                    text = await style.write(cleanedText, with: style.instructions == nil ? nil : await AIController.shared.readyClient())
+                    text = await style.write(cleanedText, with: style.instructions == nil ? nil : await AIController.shared.dictationClient())
                 } else if DictationPreferences.polishWithAI {
                     text = await DictationPolisher.polish(cleanedText, language: settings.language)
                 }

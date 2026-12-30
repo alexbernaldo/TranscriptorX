@@ -18,7 +18,7 @@ flowchart TD
     SP --> AS["SpeakerAssignment<br/>word-level, split where the speaker changes"]
     AS --> DB["TranscriptionDatabase<br/>SQLite WAL + FTS5"]
     DB --> ED["DocumentEditor + PlaybackController"]
-    ED --> AI["Local AI<br/>Apple Foundation Models · Ollama · LM Studio"]
+    ED --> AI["Local AI<br/>Apple Foundation Models · Qwen 3.5 · Ollama · LM Studio"]
     ED --> EX["ExportEngine<br/>11 formats + .transcriptor package"]
     REC["SystemAudioRecorder<br/>mic + ScreenCaptureKit"] --> JM
     URL["URLTranscriptionService<br/>subtitles or yt-dlp"] --> JM
@@ -74,7 +74,7 @@ flowchart TD
 | Speech recognition | Parakeet, Cohere Transcribe and Nemotron on Core ML with FluidAudio, whisper.cpp, Silero VAD |
 | Speakers | FluidAudio on Core ML: Nemotron 3 Diarization for up to eight people, and pyannote community-1, WeSpeaker and VBx for more and to compare voices |
 | Audio | FFmpeg, DeepFilterNet, Demucs, AVFoundation, ScreenCaptureKit, CoreAudio |
-| Local AI | Apple Foundation Models, Apple Translation, Ollama, LM Studio, EmbeddingGemma 2 |
+| Local AI | Apple Foundation Models, Apple Translation, Qwen 3.5 with Kapitsa in its own process, Ollama, LM Studio, EmbeddingGemma 2 |
 | Storage | SQLite (WAL, FTS5) |
 | Links | yt-dlp |
 | Updates | Sparkle 2 with EdDSA-signed appcast |

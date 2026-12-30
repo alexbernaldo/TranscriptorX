@@ -16,6 +16,16 @@ completos están junto a este fichero, en la carpeta indicada para cada componen
   `licenses/deepfilternet-dependencies.txt`.
 - El modelo DeepFilterNet3 va dentro del ejecutable, con la misma licencia.
 
+## Kapitsa
+
+`TranscriptorNative/Services/AI/lib/kapitsa` es **Kapitsa** 0.2.45, el programa que
+ejecuta la IA que se puede descargar. Es el binario que publican sus autores
+(`https://github.com/nace-ai/kapitsa`), sin cambios.
+- Licencia: Apache 2.0
+- Copyright: Nace AI
+- Texto completo: ver `licenses/kapitsa-LICENSE.txt`
+- Los componentes que incluye y sus licencias están en `licenses/kapitsa-dependencies.txt`.
+
 ## Modelo de detección de voz
 
 `TranscriptorNative/Resources/silero-vad.mlmodelc` es **Silero VAD** v6.2.1
@@ -56,6 +66,9 @@ La app incluye **Sparkle** 2, que comprueba e instala las actualizaciones.
   aufklarer en macOS 14, y los descarga de Hugging Face la primera vez que hacen
   falta. Licencia **Apache 2.0**, también la lista de idiomas
   (`github.com/facebookresearch/omnilingual-asr`).
+- **Qwen 3.5 9B** — modelo de Alibaba, opcional, en la versión de 4 bits de Nace AI
+  y con una parte del original. La app lo descarga de Hugging Face si el usuario lo
+  pide. Licencia **Apache 2.0**.
 - **VoxLingua107 ECAPA** — modelo de SpeechBrain que reconoce el idioma hablado,
   convertido a Core ML por ronyfadel. La app lo descarga de Hugging Face la
   primera vez que detecta el idioma. Licencia **Apache 2.0**.

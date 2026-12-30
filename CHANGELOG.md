@@ -7,6 +7,26 @@ el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [5.3.0] - 2026-12-30
+
+### Added
+
+- **Qwen 3.5, an AI that you can download.** It summarizes, takes notes and answers on your Mac, without internet. In six test meetings it gets 87 of 110 points right, and Apple Intelligence 64. The app offers it in the first launch and the first time that you write in a chat, and it is in Settings › AI. It takes 6.5 GB on disk and about 8 GB of memory while it works, and needs a Mac with 16 GB or more. Apple Intelligence is still the default.
+- The download of Qwen can be paused, and goes on from where it stopped if the network is cut or the app closes.
+- Qwen never works at the same time as a transcription, and does not begin anything while you record or dictate. The app says what it is waiting for.
+
+### Changed
+
+- The other models that the app downloads by itself, and Omnilingual, also go on from where the download stopped.
+
+### Fixed
+
+- The notes no longer lose points that are said with other words than the recording. In six test meetings, Apple Intelligence gets 64 of 110 right, instead of 52.
+- The title, the summary and the tags are written in the language of the document. The summary keeps to what is said, and to the last version of what is corrected.
+- The chat knows who speaks also when the whole transcript fits.
+- The capsule of dictation goes away also when the screen turns off at that moment. It could stay drawn.
+- A dictation that sounds like a request, such as «write a poem», is written as you said it.
+
 ## [5.2.0] - 2026-12-27
 
 ### Added
